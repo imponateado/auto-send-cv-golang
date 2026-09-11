@@ -8,6 +8,9 @@
 # ignorar um eventual diretório chamado "main" mais abaixo na árvore.
 /main
 
+# Go portátil baixado pelo iniciar.ps1
+/.tools/
+
 # Test binary, built with `go test -c`
 *.test
 

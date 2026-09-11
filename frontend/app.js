@@ -1,7 +1,8 @@
 const apiBaseInput = document.getElementById('apiBase');
 const apiBaseStatus = document.getElementById('apiBaseStatus');
 
-apiBaseInput.value = localStorage.getItem('apiBase') || 'http://localhost:8080';
+apiBaseInput.value = localStorage.getItem('apiBase')
+  || (location.protocol.startsWith('http') ? location.origin : 'http://localhost:8080');
 apiBaseInput.addEventListener('change', () => {
   localStorage.setItem('apiBase', apiBaseInput.value.trim());
   checkHealth();

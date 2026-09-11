@@ -13,6 +13,7 @@ import (
 	// imagem enxuta não costuma trazer o banco de fusos do sistema.
 	_ "time/tzdata"
 
+	"api/frontend"
 	"api/internal/config"
 	"api/internal/domain"
 	"api/internal/handler"
@@ -39,6 +40,11 @@ func main() {
 	log.Println("Starting API server initialization...")
 
 	cfg := config.Load()
+
+	// db/ é ignorado pelo git: num clone novo ele não existe, e o SQLite não cria diretórios.
+	if err := os.MkdirAll("./db", 0o755); err != nil {
+		log.Fatalf("Failed to create db directory: %v", err)
+	}
 
 	sqlDB, err := db.Open("./db/api.db")
 	if err != nil {
@@ -117,6 +123,7 @@ func main() {
 	groupHandler := handler.NewGroupWatchHandler(groupWatcher)
 
 	mux := http.NewServeMux()
+	mux.Handle("GET /", http.FileServerFS(frontend.FS))
 	router := handler.RegisterRoutes(mux, procHandler, credsHandler, candHandler, groupHandler)
 
 	server := &http.Server{

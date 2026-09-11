@@ -2,6 +2,38 @@
 
 Uma API REST em Go, com **Clean Architecture**, que monitora grupos de WhatsApp em busca de vagas de emprego, indexa cada mensagem como uma vaga e faz o match automático contra o currículo de um candidato — disparando a candidatura por e-mail ou WhatsApp quando uma LLM confirma a compatibilidade.
 
+## Início rápido
+
+**O que precisa estar pronto antes:**
+- Chave de API do [Gemini](https://aistudio.google.com/apikey) e/ou do DeepSeek. É a LLM que confirma os matches e lê as vagas postadas como imagem.
+- [Ollama](https://ollama.com) rodando com o modelo de embedding baixado: `ollama pull nomic-embed-text`.
+- Um número de WhatsApp que participe dos grupos de vagas.
+
+**1. Subir o servidor**
+
+- **Windows:** dois cliques em `dois cliques aqui.cmd`. Na primeira vez ele cria o `.env` e abre no Bloco de Notas para você preencher as chaves. Se não houver Go instalado, baixa um portátil em `.tools\` (nada é instalado no sistema). Depois compila, sobe a API e abre o navegador.
+- **Linux/macOS** (Go 1.21+; o próprio Go baixa a versão pedida no `go.mod`):
+  ```bash
+  cp .env.example .env   # preencha as chaves
+  go run ./cmd/server
+  ```
+
+**2. Abrir `http://localhost:8080`**: o frontend vem embutido no binário. Nas abas:
+1. **WhatsApp:** conecte o número escaneando o QR Code.
+2. **Grupos:** marque os grupos de vagas que devem ser monitorados.
+3. **Match Currículo → Currículo salvo:** envie o PDF do currículo com seu e-mail e telefone e deixe ativo. A partir daí o match roda sozinho a cada lote de vagas novas.
+4. **Credenciais Email** (opcional, mas recomendado): cadastre o OAuth2 do Gmail/Outlook. Sem isso, as vagas que pedem currículo por e-mail não são disparadas, e costumam ser a maioria.
+
+Pronto: as candidaturas saem sozinhas. Acompanhe em **Match Currículo → Histórico de matches** ou no `log_<timestamp>.txt`.
+
+### Porta
+
+A porta vem da variável `PORT` do `.env` (padrão `8080`). API, frontend e Swagger usam a mesma porta. Uma `PORT` definida no ambiente tem prioridade sobre o `.env`:
+```bash
+PORT=9090 go run ./cmd/server
+```
+Os exemplos com `curl` mais abaixo usam `8080`; troque se mudar a porta.
+
 ## Como funciona
 
 1. Um watcher escuta os grupos de WhatsApp monitorados e acumula as mensagens em memória.
@@ -27,25 +59,6 @@ As vagas são descartadas no primeiro flush de cada novo dia. O histórico de ca
 Tudo vive em SQLite, em dois arquivos: `./db/api.db` (credenciais, currículos salvos e histórico de candidaturas, grupos monitorados, arquivo de mensagens e vagas com seus embeddings) e `./db/whatsapp.db` (sessão do whatsmeow).
 
 Os embeddings ficam como `BLOB` e a busca por similaridade é força bruta em Go — varredura linear com cosseno sobre todas as vagas. Para a escala do projeto (centenas de vagas, limpas diariamente) isso custa milissegundos, e dispensa um banco vetorial dedicado.
-
-## Como Executar a Aplicação
-
-### Pré-requisitos
-- Go 1.22 ou superior instalado.
-
-### Configurando Variáveis de Ambiente (.env)
-A API suporta carregamento de variáveis através de arquivos `.env`. Copie o template padrão e preencha suas configurações:
-```bash
-cp .env.example .env
-```
-O arquivo `.env` gerado já é ignorado pelo Git por segurança.
-
-### Iniciando o Servidor
-Para iniciar a API localmente:
-```bash
-go run cmd/server/main.go
-```
-Por padrão, o servidor subirá na porta `8080`. Se desejar alterar a porta, utilize a variável de ambiente `PORT` ou altere o valor no arquivo `.env`.
 
 ## Como Testar a API
 
@@ -232,18 +245,11 @@ Usa a biblioteca [whatsmeow](https://github.com/tulir/whatsmeow) para manter uma
 
 ## Frontend
 
-O diretório [`frontend/`](frontend/) contém um cliente web estático — `index.html`, `styles.css` e `app.js`, sem framework, sem build step e sem dependências. Não é embutido no binário do Go; é servido separadamente. Como roda em outra origem, o backend já expõe CORS liberado (`internal/handler/handler.go`) para viabilizar as chamadas.
+O diretório [`frontend/`](frontend/) contém um cliente web estático — `index.html`, `styles.css` e `app.js`, sem framework, sem build step e sem dependências. É embutido no binário do Go via `//go:embed` ([`frontend/embed.go`](frontend/embed.go)) e servido na raiz (`GET /`) pelo próprio servidor. O CORS liberado (`internal/handler/handler.go`) continua lá para quem preferir servir o front de outra origem.
 
 Cobre os fluxos principais em abas: Vagas (limpar, listar, remover), Match de currículo (upload de PDF avulso e currículo salvo para o match automático), Credenciais de e-mail (OAuth2), WhatsApp (QR code, status, desconexão) e Grupos monitorados (seleção, flush manual, status do buffer).
 
 ### Rodando
-Abrir o `frontend/index.html` direto no navegador funciona, mas o caminho recomendado é servir por HTTP, para evitar as restrições de `file://`:
+Suba o servidor e acesse `http://localhost:8080` (ou `http://<ip-da-maquina>:8080` de outro dispositivo na rede local). Alterações nos arquivos de `frontend/` só aparecem após recompilar o binário.
 
-```bash
-cd frontend
-python3 -m http.server 3000
-```
-
-Depois acesse `http://localhost:3000`.
-
-O endereço da API é configurável **na própria página**, no campo no topo — não há variável de build. O valor fica salvo no `localStorage` do navegador e o default é `http://localhost:8080`. Para acessar de outro dispositivo na rede local, troque por `http://<ip-da-maquina>:8080`.
+O endereço da API é configurável **na própria página**, no campo no topo — não há variável de build. O valor fica salvo no `localStorage` do navegador; o default é a própria origem da página (ou `http://localhost:8080` se aberta via `file://`).
