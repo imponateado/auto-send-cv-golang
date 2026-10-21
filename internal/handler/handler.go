@@ -41,6 +41,8 @@ func RegisterRoutes(mux *http.ServeMux, procHandler *ProcessorHandler, credsHand
 	mux.HandleFunc("POST /api/v1/candidates", candHandler.SaveProfile)
 	mux.HandleFunc("GET /api/v1/candidates", candHandler.ListProfiles)
 	mux.HandleFunc("DELETE /api/v1/candidates/{id}", candHandler.DeleteProfile)
+	mux.HandleFunc("PUT /api/v1/candidates/{id}/message", candHandler.UpdateMessage)
+	mux.HandleFunc("GET /api/v1/candidates/default-message", candHandler.DefaultMessage)
 
 	mux.HandleFunc("POST /api/v1/credentials", credsHandler.RegisterCredentials)
 	mux.HandleFunc("GET /api/v1/credentials", credsHandler.ListCredentials)

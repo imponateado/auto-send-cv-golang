@@ -114,6 +114,8 @@ main {
   margin-top: -0.4rem;
 }
 
+.oauth-hint { margin-top: 1rem; }
+
 form { display: flex; flex-direction: column; gap: 0.6rem; }
 
 label {

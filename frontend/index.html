@@ -21,7 +21,7 @@
   <nav class="tabs">
     <button class="tab-btn active" data-tab="vagas">Vagas</button>
     <button class="tab-btn" data-tab="match">Match Currículo</button>
-    <button class="tab-btn" data-tab="credenciais">Credenciais Email</button>
+    <button class="tab-btn" data-tab="credenciais">Contas de e-mail</button>
     <button class="tab-btn" data-tab="whatsapp">WhatsApp</button>
     <button class="tab-btn" data-tab="grupos">Grupos</button>
   </nav>
@@ -78,6 +78,27 @@
       </div>
 
       <div class="card">
+        <h2>Mensagem de candidatura</h2>
+        <p>Texto enviado ao recrutador (e-mail e WhatsApp), por currículo salvo. Vazio usa o texto padrão.</p>
+        <form id="messageForm">
+          <label for="messageProfile">Currículo salvo</label>
+          <select id="messageProfile"></select>
+          <label for="messageName">Nome da pessoa candidata</label>
+          <input id="messageName" type="text">
+          <label for="messageContact">Contato dela (telefone ou e-mail)</label>
+          <input id="messageContact" type="text">
+          <label for="messageTemplate">Texto</label>
+          <textarea id="messageTemplate" rows="6" maxlength="1000"></textarea>
+          <p id="messageVars"></p>
+          <button type="submit">Salvar mensagem</button>
+          <button type="button" id="messageDefaultBtn">Restaurar padrão</button>
+        </form>
+        <h3>Pré-visualização</h3>
+        <pre id="messagePreview" class="json"></pre>
+        <div id="messageResult" class="result"></div>
+      </div>
+
+      <div class="card">
         <h2>Histórico de matches</h2>
         <button id="matchesListBtn">Listar histórico</button>
         <div id="matchesListResult" class="result"></div>
@@ -87,28 +108,18 @@
     <!-- CREDENCIAIS -->
     <section id="credenciais" class="tab-panel">
       <div class="card">
-        <h2>Registrar credenciais de email</h2>
-        <form id="credsForm">
-          <label for="credsEmail">Email</label>
-          <input id="credsEmail" type="email" required>
-          <label for="credsProvider">Provedor</label>
-          <select id="credsProvider" required>
-            <option value="google">Google</option>
-            <option value="microsoft">Microsoft</option>
-          </select>
-          <label for="credsClientId">Client ID</label>
-          <input id="credsClientId" type="text" required>
-          <label for="credsClientSecret">Client Secret</label>
-          <input id="credsClientSecret" type="password" required>
-          <label for="credsRefreshToken">Refresh Token</label>
-          <input id="credsRefreshToken" type="password" required>
-          <button type="submit">Salvar credenciais</button>
-        </form>
-        <div id="credsResult" class="result"></div>
+        <h2>Conectar conta de e-mail</h2>
+        <p class="hint">Escolha seu provedor para autorizar o envio de candidaturas com seu currículo. Você será redirecionado para entrar na sua conta e retornará ao painel ao concluir.</p>
+        <div class="btn-row">
+          <button type="button" data-oauth-provider="google">Conectar com Google</button>
+          <button type="button" data-oauth-provider="microsoft">Conectar com Microsoft</button>
+        </div>
+        <p class="hint oauth-hint">Use a mesma conta de e-mail informada no currículo salvo ou no match.</p>
+        <div id="credsResult" class="result" role="status" aria-live="polite"></div>
       </div>
 
       <div class="card">
-        <h2>Remover credenciais</h2>
+        <h2>Remover conta do painel</h2>
         <form id="credsDeleteForm">
           <label for="credsDeleteEmail">Email</label>
           <input id="credsDeleteEmail" type="email" required>
@@ -118,8 +129,8 @@
       </div>
 
       <div class="card">
-        <h2>Credenciais cadastradas</h2>
-        <button id="credsListBtn">Listar</button>
+        <h2>Contas conectadas</h2>
+        <button id="credsListBtn">Atualizar lista</button>
         <div id="credsListResult" class="result"></div>
       </div>
     </section>

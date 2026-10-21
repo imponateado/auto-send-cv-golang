@@ -30,7 +30,10 @@ func NewCandidateRepo(db *sql.DB) (domain.CandidateRepository, error) {
 		resume_b64  TEXT NOT NULL,
 		resume_mime TEXT NOT NULL,
 		active      INTEGER NOT NULL DEFAULT 1,
-		updated_at  DATETIME NOT NULL
+		updated_at  DATETIME NOT NULL,
+		candidate_name    TEXT NOT NULL DEFAULT '',
+		candidate_contact TEXT NOT NULL DEFAULT '',
+		message_template  TEXT NOT NULL DEFAULT ''
 	);
 
 	CREATE TABLE IF NOT EXISTS applied_vacancies (
@@ -43,13 +46,23 @@ func NewCandidateRepo(db *sql.DB) (domain.CandidateRepository, error) {
 		return nil, fmt.Errorf("failed to initialize candidate schema: %w", err)
 	}
 
+	// CREATE IF NOT EXISTS não altera a tabela de um banco criado antes dessas colunas.
+	for _, col := range []string{"candidate_name", "candidate_contact", "message_template"} {
+		_, err := db.Exec(`ALTER TABLE candidate_profiles ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`)
+		if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return nil, fmt.Errorf("failed to migrate candidate schema: %w", err)
+		}
+	}
+
 	return &candidateRepo{db: db}, nil
 }
 
 func (r *candidateRepo) SaveProfile(ctx context.Context, p *domain.CandidateProfile) error {
 	query := `
-	INSERT OR REPLACE INTO candidate_profiles (id, email, phone, resume_b64, resume_mime, active, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?);`
+	INSERT INTO candidate_profiles (id, email, phone, resume_b64, resume_mime, active, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET email = excluded.email, phone = excluded.phone, resume_b64 = excluded.resume_b64,
+		resume_mime = excluded.resume_mime, active = excluded.active, updated_at = excluded.updated_at;`
 	p.UpdatedAt = time.Now()
 	_, err := r.db.ExecContext(ctx, query, p.ID, p.Email, p.Phone, p.ResumeB64, p.ResumeMime, p.Active, p.UpdatedAt)
 	if err != nil {
@@ -59,7 +72,7 @@ func (r *candidateRepo) SaveProfile(ctx context.Context, p *domain.CandidateProf
 }
 
 func (r *candidateRepo) ListProfiles(ctx context.Context) ([]domain.CandidateProfile, error) {
-	query := `SELECT id, email, phone, resume_b64, resume_mime, active, updated_at FROM candidate_profiles ORDER BY id;`
+	query := `SELECT ` + profileCols + ` FROM candidate_profiles ORDER BY id;`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list candidate profiles: %w", err)
@@ -69,12 +82,39 @@ func (r *candidateRepo) ListProfiles(ctx context.Context) ([]domain.CandidatePro
 	profiles := make([]domain.CandidateProfile, 0)
 	for rows.Next() {
 		var p domain.CandidateProfile
-		if err := rows.Scan(&p.ID, &p.Email, &p.Phone, &p.ResumeB64, &p.ResumeMime, &p.Active, &p.UpdatedAt); err != nil {
+		if err := scanProfile(rows, &p); err != nil {
 			return nil, fmt.Errorf("failed to scan candidate profile: %w", err)
 		}
 		profiles = append(profiles, p)
 	}
 	return profiles, rows.Err()
+}
+
+const profileCols = `id, email, phone, resume_b64, resume_mime, active, updated_at, candidate_name, candidate_contact, message_template`
+
+func scanProfile(row interface{ Scan(...any) error }, p *domain.CandidateProfile) error {
+	return row.Scan(&p.ID, &p.Email, &p.Phone, &p.ResumeB64, &p.ResumeMime, &p.Active, &p.UpdatedAt, &p.CandidateName, &p.CandidateContact, &p.MessageTemplate)
+}
+
+func (r *candidateRepo) GetProfile(ctx context.Context, id string) (*domain.CandidateProfile, error) {
+	var p domain.CandidateProfile
+	err := scanProfile(r.db.QueryRowContext(ctx, `SELECT `+profileCols+` FROM candidate_profiles WHERE id = ?;`, id), &p)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get candidate profile %s: %w", id, err)
+	}
+	return &p, nil
+}
+
+func (r *candidateRepo) UpdateMessage(ctx context.Context, id, name, contact, template string) (bool, error) {
+	res, err := r.db.ExecContext(ctx, `UPDATE candidate_profiles SET candidate_name = ?, candidate_contact = ?, message_template = ? WHERE id = ?;`, name, contact, template, id)
+	if err != nil {
+		return false, fmt.Errorf("failed to update message of %s: %w", id, err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 func (r *candidateRepo) DeleteProfile(ctx context.Context, id string) error {

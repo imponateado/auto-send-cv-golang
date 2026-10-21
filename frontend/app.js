@@ -156,6 +156,7 @@ document.getElementById('candidateForm').addEventListener('submit', async (e) =>
       }),
     });
     await loadCandidates();
+    await loadMessageProfiles();
   });
 });
 
@@ -184,6 +185,76 @@ async function loadCandidates() {
     });
   });
 }
+
+// Mensagem de candidatura por perfil.
+const msgEls = {
+  profile: document.getElementById('messageProfile'),
+  name: document.getElementById('messageName'),
+  contact: document.getElementById('messageContact'),
+  template: document.getElementById('messageTemplate'),
+  preview: document.getElementById('messagePreview'),
+};
+let messageProfiles = [];
+let defaultMessage = { template: '', variables: [] };
+
+function renderMessagePreview() {
+  const h = new Date().getHours();
+  const saudacao = h < 5 || h >= 18 ? 'Boa noite' : h < 12 ? 'Bom dia' : 'Boa tarde';
+  msgEls.preview.textContent = (msgEls.template.value || defaultMessage.template)
+    .replaceAll('{saudacao}', saudacao)
+    .replaceAll('{vaga}', 'à vaga de Analista Administrativo')
+    .replaceAll('{cargo}', 'Analista Administrativo')
+    .replaceAll('{nome}', msgEls.name.value)
+    .replaceAll('{contato}', msgEls.contact.value);
+}
+
+function fillMessageForm() {
+  const p = messageProfiles.find((c) => c.id === msgEls.profile.value);
+  msgEls.name.value = p ? p.candidate_name : '';
+  msgEls.contact.value = p ? p.candidate_contact : '';
+  msgEls.template.value = p ? p.message_template : '';
+  renderMessagePreview();
+}
+
+async function loadMessageProfiles() {
+  const el = document.getElementById('messageResult');
+  await handle(el, async () => {
+    defaultMessage = await api('/api/v1/candidates/default-message');
+    document.getElementById('messageVars').textContent = 'Variáveis: ' + defaultMessage.variables.join(' ');
+    messageProfiles = (await api('/api/v1/candidates')) || [];
+    const keep = msgEls.profile.value;
+    msgEls.profile.innerHTML = messageProfiles
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.id)}</option>`).join('');
+    if (messageProfiles.some((c) => c.id === keep)) msgEls.profile.value = keep;
+    fillMessageForm();
+    el.innerHTML = '';
+  });
+}
+
+msgEls.profile.addEventListener('change', fillMessageForm);
+[msgEls.template, msgEls.name, msgEls.contact].forEach((i) => i.addEventListener('input', renderMessagePreview));
+document.getElementById('messageDefaultBtn').addEventListener('click', () => {
+  msgEls.template.value = '';
+  renderMessagePreview();
+});
+document.getElementById('messageForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const el = document.getElementById('messageResult');
+  await handle(el, async () => {
+    if (!msgEls.profile.value) throw new Error('Salve um currículo antes');
+    await api(`/api/v1/candidates/${encodeURIComponent(msgEls.profile.value)}/message`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        candidate_name: msgEls.name.value,
+        candidate_contact: msgEls.contact.value,
+        message_template: msgEls.template.value,
+      }),
+    });
+    await loadMessageProfiles();
+    renderMsg(el, 'Mensagem salva', 'success');
+  });
+});
+loadMessageProfiles();
 
 document.getElementById('candidatesListBtn').addEventListener('click', loadCandidates);
 
@@ -217,23 +288,19 @@ async function loadMatches() {
 document.getElementById('matchesListBtn').addEventListener('click', loadMatches);
 
 // ---------- Credenciais ----------
-document.getElementById('credsForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const el = document.getElementById('credsResult');
-  await handle(el, async () => {
-    const data = await api('/api/v1/credentials', {
-      method: 'POST',
-      body: JSON.stringify({
-        email: document.getElementById('credsEmail').value,
-        provider: document.getElementById('credsProvider').value,
-        client_id: document.getElementById('credsClientId').value,
-        client_secret: document.getElementById('credsClientSecret').value,
-        refresh_token: document.getElementById('credsRefreshToken').value,
-      }),
-    });
-    renderMsg(el, data.message || 'Credenciais salvas', 'success');
-    e.target.reset();
-    document.getElementById('credsProvider').value = 'google';
+document.querySelectorAll('[data-oauth-provider]').forEach((button) => {
+  button.addEventListener('click', () => {
+    const el = document.getElementById('credsResult');
+    try {
+      const target = new URL(`${apiBase()}/api/v1/oauth/${button.dataset.oauthProvider}/start`);
+      if (!['http:', 'https:'].includes(target.protocol)) {
+        throw new Error('Informe uma URL HTTP ou HTTPS válida para a API.');
+      }
+      renderMsg(el, 'Redirecionando para autorizar sua conta...', 'info');
+      location.assign(target.href);
+    } catch (err) {
+      renderMsg(el, err.message, 'error');
+    }
   });
 });
 
@@ -242,23 +309,59 @@ document.getElementById('credsDeleteForm').addEventListener('submit', async (e) 
   const el = document.getElementById('credsDeleteResult');
   await handle(el, async () => {
     const email = document.getElementById('credsDeleteEmail').value;
-    const data = await api(`/api/v1/credentials/${encodeURIComponent(email)}`, { method: 'DELETE' });
-    renderMsg(el, data.message || 'Credenciais removidas', 'success');
+    await api(`/api/v1/credentials/${encodeURIComponent(email)}`, { method: 'DELETE' });
+    renderMsg(el, 'Conta removida do painel.', 'success');
+    await loadCredentials();
   });
 });
 
-document.getElementById('credsListBtn').addEventListener('click', async () => {
+async function loadCredentials() {
   const el = document.getElementById('credsListResult');
   await handle(el, async () => {
     const data = await api('/api/v1/credentials');
     if (!data || !data.length) {
-      renderMsg(el, 'Nenhuma credencial cadastrada', 'info');
+      renderMsg(el, 'Nenhuma conta conectada', 'info');
       return;
     }
     const rows = data.map((c) => `<tr><td>${escapeHtml(c.email)}</td><td>${escapeHtml(c.provider)}</td></tr>`).join('');
     el.innerHTML = `<table><thead><tr><th>Email</th><th>Provedor</th></tr></thead><tbody>${rows}</tbody></table>`;
   });
-});
+}
+
+document.getElementById('credsListBtn').addEventListener('click', loadCredentials);
+document.querySelector('[data-tab="credenciais"]').addEventListener('click', loadCredentials);
+
+// The callback always returns to the panel served by the API. Results contain
+// no tokens; the fragment also keeps the account email out of HTTP access logs.
+if (location.hash === '#credenciais' || location.hash.startsWith('#credenciais?')) {
+  const params = new URLSearchParams(location.hash.split('?')[1] || '');
+  const status = params.get('oauth');
+  if (status) {
+    apiBaseInput.value = location.origin;
+    localStorage.setItem('apiBase', location.origin);
+  }
+  document.querySelector('[data-tab="credenciais"]').click();
+  const el = document.getElementById('credsResult');
+  const errors = {
+    unavailable: 'A conexão com este provedor ainda não está configurada. Peça ao responsável pelo painel para habilitá-la.',
+    busy: 'Há muitas conexões em andamento. Tente novamente em alguns minutos.',
+    invalid_state: 'A conexão expirou ou foi iniciada em outro navegador. Clique no provedor para tentar novamente.',
+    cancelled: 'Conexão cancelada. Você pode tentar novamente quando quiser.',
+    provider_error: 'Não foi possível concluir a autorização com o provedor. Tente novamente.',
+    missing_permission: 'Para conectar a conta, autorize o envio de e-mails na tela do provedor.',
+    missing_refresh_token: 'O provedor não permitiu manter a conexão. Conecte novamente e autorize o acesso solicitado.',
+    profile_error: 'Não foi possível identificar o e-mail da conta autorizada. Tente conectar outra conta.',
+    save_error: 'Não foi possível salvar a conexão. Tente novamente.',
+  };
+  if (status === 'connected') {
+    const email = params.get('email') || '';
+    renderMsg(el, email ? `Conta ${email} conectada com sucesso.` : 'Conta conectada com sucesso.', 'success');
+    document.getElementById('credsDeleteEmail').value = email;
+  } else if (status) {
+    renderMsg(el, errors[status] || errors.provider_error, status === 'cancelled' ? 'info' : 'error');
+  }
+  history.replaceState(null, '', location.pathname + location.search + '#credenciais');
+}
 
 // ---------- WhatsApp ----------
 async function loadWappConnections() {

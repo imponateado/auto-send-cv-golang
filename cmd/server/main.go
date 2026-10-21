@@ -123,6 +123,7 @@ func main() {
 	groupHandler := handler.NewGroupWatchHandler(groupWatcher)
 
 	mux := http.NewServeMux()
+	handler.NewOAuthHandler(credsRepo, cfg.OAuth).RegisterRoutes(mux)
 	mux.Handle("GET /", http.FileServerFS(frontend.FS))
 	router := handler.RegisterRoutes(mux, procHandler, credsHandler, candHandler, groupHandler)
 

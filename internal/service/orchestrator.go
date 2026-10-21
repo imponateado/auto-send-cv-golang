@@ -542,13 +542,22 @@ func (o *orchestrator) MatchResume(ctx context.Context, fileB64, fileMime, candi
 	}
 	o.recordMatch(result)
 
+	// Sem perfil salvo (match manual) ou com falha ao ler, vale o texto padrão.
+	var profile *domain.CandidateProfile
+	if candidateID != "" && o.candidateRepo != nil {
+		var err error
+		if profile, err = o.candidateRepo.GetProfile(ctx, candidateID); err != nil {
+			log.Printf("[Orchestrator] Falha ao carregar o perfil de %s, usando mensagem padrão: %v", candidateID, err)
+		}
+	}
+
 	var dispatchResults []dispatchResult
 	var queuedIDs []string
 	for i := range result.Matches {
 		match := result.Matches[i]
 		log.Printf("[Orchestrator] Enfileirando disparo %d/%d (vaga: %s, contato: %s, destino: %s)", i+1, len(result.Matches), match.VacancyID, match.ContactType, match.ContactTarget)
 
-		job, status := o.buildDispatchJob(match, emailService, emailUnavailable, candidatePhone, fileB64)
+		job, status := o.buildDispatchJob(match, emailService, emailUnavailable, candidatePhone, fileB64, profile)
 		job.LogFile = logFilename
 		queue := status == ""
 		if queue {
@@ -694,14 +703,24 @@ func sanitizeRole(role string) string {
 }
 
 // applicationMessage é a mensagem que o recrutador recebe, a mesma nos dois
-// canais. O motivo do match não entra: é raciocínio interno da LLM, escrito para
-// o log, não para quem vai ler a candidatura.
-func applicationMessage(role string, now time.Time) string {
+// canais, a partir do template do perfil (ou o padrão). O motivo do match não
+// entra: é raciocínio interno da LLM, escrito para o log, não para o recrutador.
+func applicationMessage(p *domain.CandidateProfile, role string, now time.Time) string {
+	tpl, name, contact := domain.DefaultMessageTemplate, "", ""
+	if p != nil {
+		name, contact = p.CandidateName, p.CandidateContact
+		if p.MessageTemplate != "" {
+			tpl = p.MessageTemplate
+		}
+	}
 	vaga := "à vaga divulgada"
 	if role != "" {
 		vaga = "à vaga de " + role
 	}
-	return fmt.Sprintf("%s,\n\nCandidato-me %s. Currículo em anexo para avaliação.", greeting(now), vaga)
+	return strings.NewReplacer(
+		"{saudacao}", greeting(now), "{vaga}", vaga, "{cargo}", role,
+		"{nome}", name, "{contato}", contact,
+	).Replace(tpl)
 }
 
 func applicationSubject(role string) string {
@@ -714,7 +733,7 @@ func applicationSubject(role string) string {
 // buildDispatchJob monta o job de envio de match. Devolve status não-vazio
 // quando o disparo nem chega a ser enfileirado — falta de credencial, de
 // telefone ou canal desconhecido.
-func (o *orchestrator) buildDispatchJob(match domain.Match, emailService domain.EmailService, emailUnavailable, candidatePhone, fileB64 string) (dispatchJob, string) {
+func (o *orchestrator) buildDispatchJob(match domain.Match, emailService domain.EmailService, emailUnavailable, candidatePhone, fileB64 string, profile *domain.CandidateProfile) (dispatchJob, string) {
 	role := sanitizeRole(match.Role)
 
 	switch match.ContactType {
@@ -728,7 +747,7 @@ func (o *orchestrator) buildDispatchJob(match domain.Match, emailService domain.
 			VacancyID:    match.VacancyID,
 			EmailService: emailService,
 			Subject:      applicationSubject(role),
-			Body:         applicationMessage(role, time.Now()),
+			Body:         applicationMessage(profile, role, time.Now()),
 			FileB64:      fileB64,
 			Filename:     "curriculo.pdf",
 		}, ""
@@ -742,7 +761,7 @@ func (o *orchestrator) buildDispatchJob(match domain.Match, emailService domain.
 			Target:      match.ContactTarget,
 			VacancyID:   match.VacancyID,
 			SenderPhone: candidatePhone,
-			Body:        applicationMessage(role, time.Now()),
+			Body:        applicationMessage(profile, role, time.Now()),
 			FileB64:     fileB64,
 			Filename:    "curriculo.pdf",
 		}, ""

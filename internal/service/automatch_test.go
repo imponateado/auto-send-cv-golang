@@ -38,6 +38,21 @@ func (m *mockCandidateRepo) ListProfiles(ctx context.Context) ([]domain.Candidat
 	return append([]domain.CandidateProfile(nil), m.profiles...), nil
 }
 
+func (m *mockCandidateRepo) GetProfile(ctx context.Context, id string) (*domain.CandidateProfile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.profiles {
+		if p.ID == id {
+			return &p, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *mockCandidateRepo) UpdateMessage(ctx context.Context, id, name, contact, template string) (bool, error) {
+	return false, nil
+}
+
 func (m *mockCandidateRepo) DeleteProfile(ctx context.Context, id string) error { return nil }
 
 func (m *mockCandidateRepo) AppliedVacancyIDs(ctx context.Context, candidateID string) (map[string]bool, error) {

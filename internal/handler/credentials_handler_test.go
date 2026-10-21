@@ -12,12 +12,16 @@ import (
 )
 
 type mockCredsRepo struct {
+	saveFn   func(ctx context.Context, creds *domain.EmailCredentials) error
 	listFn   func(ctx context.Context) ([]domain.EmailCredentials, error)
 	getFn    func(ctx context.Context, email string) (*domain.EmailCredentials, error)
 	deleteFn func(ctx context.Context, email string) error
 }
 
 func (m *mockCredsRepo) SaveEmailCredentials(ctx context.Context, creds *domain.EmailCredentials) error {
+	if m.saveFn != nil {
+		return m.saveFn(ctx, creds)
+	}
 	return nil
 }
 

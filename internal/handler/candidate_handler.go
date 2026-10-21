@@ -132,3 +132,55 @@ func (h *CandidateHandler) DeleteProfile(w http.ResponseWriter, r *http.Request)
 		"message": "Candidate profile deleted successfully",
 	})
 }
+
+type candidateMessageRequest struct {
+	CandidateName    string `json:"candidate_name"`
+	CandidateContact string `json:"candidate_contact"`
+	MessageTemplate  string `json:"message_template"`
+}
+
+// UpdateMessage grava nome, contato e texto da mensagem de candidatura do perfil
+// {id}, sem exigir o reenvio do currículo. Template vazio volta ao texto padrão.
+// @Summary Configura a mensagem de candidatura de um perfil
+// @Tags Candidatos
+// @Accept json
+// @Produce json
+// @Param id path string true "ID do candidato"
+// @Param request body candidateMessageRequest true "Nome, contato e template"
+// @Success 200 {object} map[string]string "Mensagem atualizada"
+// @Failure 400 {object} domain.ErrorResponse "Template inválido"
+// @Failure 404 {object} domain.ErrorResponse "Perfil não encontrado"
+// @Router /api/v1/candidates/{id}/message [put]
+func (h *CandidateHandler) UpdateMessage(w http.ResponseWriter, r *http.Request) {
+	var req candidateMessageRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid JSON payload: "+err.Error())
+		return
+	}
+	if err := domain.ValidateMessageTemplate(req.MessageTemplate); err != nil {
+		respondWithError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	found, err := h.repo.UpdateMessage(r.Context(), r.PathValue("id"), strings.TrimSpace(req.CandidateName), strings.TrimSpace(req.CandidateContact), req.MessageTemplate)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Failed to update message: "+err.Error())
+		return
+	}
+	if !found {
+		respondWithError(w, http.StatusNotFound, "Candidate profile not found")
+		return
+	}
+	respondWithJSON(w, http.StatusOK, map[string]string{"status": "success"})
+}
+
+// DefaultMessage devolve o texto padrão e as variáveis aceitas, para o frontend
+// não duplicar o texto.
+// @Summary Texto padrão da mensagem de candidatura
+// @Tags Candidatos
+// @Produce json
+// @Success 200 {object} map[string]interface{} "template e variables"
+// @Router /api/v1/candidates/default-message [get]
+func (h *CandidateHandler) DefaultMessage(w http.ResponseWriter, r *http.Request) {
+	respondWithJSON(w, http.StatusOK, map[string]any{"template": domain.DefaultMessageTemplate, "variables": domain.MessageVars})
+}

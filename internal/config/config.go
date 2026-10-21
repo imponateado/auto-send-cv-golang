@@ -8,12 +8,25 @@ import (
 )
 
 type Config struct {
-	Port string
-	Env  string
+	Port  string
+	Env   string
+	OAuth OAuthConfig
+}
+
+type OAuthClient struct {
+	ClientID     string
+	ClientSecret string
+}
+
+type OAuthConfig struct {
+	BaseURL   string
+	Google    OAuthClient
+	Microsoft OAuthClient
 }
 
 // Load lê o `.env` local (sem sobrescrever variáveis já definidas no shell) e
-// monta a Config a partir de PORT/APP_ENV, com defaults "8080"/"development".
+// monta a Config do servidor e dos aplicativos OAuth. PORT/APP_ENV usam os
+// defaults "8080"/"development".
 // Sempre retorna uma *Config não-nula.
 func Load() *Config {
 	_ = LoadEnv(".env")
@@ -31,7 +44,19 @@ func Load() *Config {
 	return &Config{
 		Port: port,
 		Env:  env,
+		OAuth: OAuthConfig{
+			BaseURL:   envOrDefault("OAUTH_BASE_URL", "http://localhost:"+port),
+			Google:    OAuthClient{ClientID: os.Getenv("GOOGLE_CLIENT_ID"), ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET")},
+			Microsoft: OAuthClient{ClientID: os.Getenv("MICROSOFT_CLIENT_ID"), ClientSecret: os.Getenv("MICROSOFT_CLIENT_SECRET")},
+		},
 	}
+}
+
+func envOrDefault(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }
 
 // LoadEnv abre o arquivo em path e delega a ParseEnv. Retorna erro se o arquivo

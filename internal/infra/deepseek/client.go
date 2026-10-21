@@ -26,7 +26,7 @@ type deepseekClient struct {
 // using the native HTTP client.
 func NewDeepSeekClient(apiKey, model string) domain.GeminiService {
 	if model == "" {
-		model = "deepseek-v4-flash"
+		model = "deepseek-flash"
 	}
 	return &deepseekClient{
 		apiKey: apiKey,
@@ -44,9 +44,22 @@ type deepseekRequest struct {
 	ResponseFormat *responseFormat `json:"response_format,omitempty"`
 }
 
+// chatMessage.Content é string para texto puro ou []contentPart quando a
+// mensagem leva imagem, como a API compatível com OpenAI aceita.
 type chatMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"`
+}
+
+type contentPart struct {
+	Type     string    `json:"type"`
+	Text     string    `json:"text,omitempty"`
+	ImageURL *imageURL `json:"image_url,omitempty"`
+}
+
+type imageURL struct {
+	URL    string `json:"url"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type responseFormat struct {
@@ -58,7 +71,9 @@ type deepseekResponse struct {
 }
 
 type choice struct {
-	Message chatMessage `json:"message"`
+	Message struct {
+		Content string `json:"content"`
+	} `json:"message"`
 }
 
 func (c *deepseekClient) MatchResume(ctx context.Context, fileB64 string, fileMime string, vacancies []string) (*domain.MatchResult, error) {
@@ -66,9 +81,14 @@ func (c *deepseekClient) MatchResume(ctx context.Context, fileB64 string, fileMi
 		return nil, fmt.Errorf("deepseek client is misconfigured: api key is required")
 	}
 
-	resumeText, err := pdf.ExtractTextFromBase64(fileB64, fileMime)
+	// ExtractText e não o parser direto: currículo em PDF só com imagem precisa
+	// do OCR, senão o prompt vai sem currículo e a resposta é sempre zero matches.
+	resumeText, err := c.ExtractText(ctx, fileB64, fileMime)
 	if err != nil {
 		return nil, fmt.Errorf("failed to extract text from resume: %w", err)
+	}
+	if strings.TrimSpace(resumeText) == "" {
+		return nil, fmt.Errorf("currículo sem texto legível")
 	}
 
 	var builder strings.Builder
@@ -87,66 +107,22 @@ func (c *deepseekClient) MatchResume(ctx context.Context, fileB64 string, fileMi
 		builder.WriteString(fmt.Sprintf("%d: %s\n", i, v))
 	}
 
-	reqPayload := deepseekRequest{
-		Model: c.model,
-		Messages: []chatMessage{
-			{
-				Role:    "system",
-				Content: "Você é um assistente de recrutamento e seleção especialista em compatibilidade de currículos com vagas de emprego. Você responde apenas com o JSON estruturado solicitado.",
-			},
-			{
-				Role:    "user",
-				Content: builder.String(),
-			},
+	messages := []chatMessage{
+		{
+			Role:    "system",
+			Content: "Você é um assistente de recrutamento e seleção especialista em compatibilidade de currículos com vagas de emprego. Você responde apenas com o JSON estruturado solicitado.",
 		},
-		ResponseFormat: &responseFormat{
-			Type: "json_object",
+		{
+			Role:    "user",
+			Content: builder.String(),
 		},
 	}
 
 	log.Printf("[DeepSeekClient] Marshalling request payload for MatchResume with %d vacancies...", len(vacancies))
-	jsonBytes, err := json.Marshal(reqPayload)
+	responseText, err := c.chat(ctx, messages, true)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal deepseek request: %w", err)
+		return nil, err
 	}
-
-	url := fmt.Sprintf("%s/chat/completions", c.apiURL)
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonBytes))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create http request to deepseek: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", c.apiKey))
-
-	log.Printf("[DeepSeekClient] Sending POST request to %s (model: %s, payload size: %d bytes)...", url, c.model, len(jsonBytes))
-	startHttp := time.Now()
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		log.Printf("[DeepSeekClient] HTTP request failed after %s: %v", time.Since(startHttp), err)
-		return nil, fmt.Errorf("http request to deepseek failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	latency := time.Since(startHttp)
-	log.Printf("[DeepSeekClient] HTTP response received in %s. Status code: %d", latency, resp.StatusCode)
-
-	if resp.StatusCode != http.StatusOK {
-		respBytes, _ := io.ReadAll(resp.Body)
-		log.Printf("[DeepSeekClient] Error response body: %s", string(respBytes))
-		return nil, fmt.Errorf("deepseek api returned status code %d: %s", resp.StatusCode, string(respBytes))
-	}
-
-	var dsRes deepseekResponse
-	if err := json.NewDecoder(resp.Body).Decode(&dsRes); err != nil {
-		return nil, fmt.Errorf("failed to decode deepseek response: %w", err)
-	}
-
-	if len(dsRes.Choices) == 0 || dsRes.Choices[0].Message.Content == "" {
-		log.Println("[DeepSeekClient] Error: DeepSeek returned an empty candidate list or empty content")
-		return nil, fmt.Errorf("deepseek returned an empty response")
-	}
-
-	responseText := dsRes.Choices[0].Message.Content
 	log.Printf("[DeepSeekClient] Raw response content from model:\n%s", responseText)
 
 	var matchResult domain.MatchResult
@@ -157,6 +133,58 @@ func (c *deepseekClient) MatchResume(ctx context.Context, fileB64 string, fileMi
 
 	log.Printf("[DeepSeekClient] Successfully parsed %d matches from JSON", len(matchResult.Matches))
 	return &matchResult, nil
+}
+
+// chat manda messages ao endpoint de chat completions e devolve o conteúdo da
+// primeira resposta. jsonMode pede objeto JSON na resposta.
+func (c *deepseekClient) chat(ctx context.Context, messages []chatMessage, jsonMode bool) (string, error) {
+	reqPayload := deepseekRequest{Model: c.model, Messages: messages}
+	if jsonMode {
+		reqPayload.ResponseFormat = &responseFormat{Type: "json_object"}
+	}
+
+	jsonBytes, err := json.Marshal(reqPayload)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal deepseek request: %w", err)
+	}
+
+	url := fmt.Sprintf("%s/chat/completions", c.apiURL)
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonBytes))
+	if err != nil {
+		return "", fmt.Errorf("failed to create http request to deepseek: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", c.apiKey))
+
+	log.Printf("[DeepSeekClient] Sending POST request to %s (model: %s, payload size: %d bytes)...", url, c.model, len(jsonBytes))
+	startHttp := time.Now()
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		log.Printf("[DeepSeekClient] HTTP request failed after %s: %v", time.Since(startHttp), err)
+		return "", fmt.Errorf("http request to deepseek failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	latency := time.Since(startHttp)
+	log.Printf("[DeepSeekClient] HTTP response received in %s. Status code: %d", latency, resp.StatusCode)
+
+	if resp.StatusCode != http.StatusOK {
+		respBytes, _ := io.ReadAll(resp.Body)
+		log.Printf("[DeepSeekClient] Error response body: %s", string(respBytes))
+		return "", &domain.StatusError{Provider: "deepseek", Code: resp.StatusCode, Body: string(respBytes)}
+	}
+
+	var dsRes deepseekResponse
+	if err := json.NewDecoder(resp.Body).Decode(&dsRes); err != nil {
+		return "", fmt.Errorf("failed to decode deepseek response: %w", err)
+	}
+
+	if len(dsRes.Choices) == 0 || dsRes.Choices[0].Message.Content == "" {
+		log.Println("[DeepSeekClient] Error: DeepSeek returned an empty candidate list or empty content")
+		return "", fmt.Errorf("deepseek returned an empty response")
+	}
+
+	return dsRes.Choices[0].Message.Content, nil
 }
 
 type deepseekEmbedRequest struct {
@@ -179,9 +207,72 @@ func (c *deepseekClient) GetEmbeddings(ctx context.Context, texts []string) ([][
 	return nil, fmt.Errorf("deepseek does not support embeddings (embeddings endpoint is not available on the official DeepSeek API). Please configure Gemini as the embedding provider")
 }
 
+// ExtractText extrai texto de um documento. Imagem vai para o OCR com visão do
+// DeepSeek; PDF e texto puro ficam no parser local, exceto PDF sem camada de
+// texto, cujas imagens vão para o OCR (a API não aceita PDF).
 func (c *deepseekClient) ExtractText(ctx context.Context, fileB64 string, fileMime string) (string, error) {
 	if strings.HasPrefix(fileMime, "image/") {
-		return "", fmt.Errorf("deepseek não suporta OCR de imagem (%s)", fileMime)
+		return c.ocrImage(ctx, fileB64, fileMime, ocrPrompt)
 	}
-	return pdf.ExtractTextFromBase64(fileB64, fileMime)
+	text, err := pdf.ExtractTextFromBase64(fileB64, fileMime)
+	if err != nil || strings.TrimSpace(text) != "" || !strings.Contains(fileMime, "pdf") {
+		return text, err
+	}
+
+	log.Println("[DeepSeekClient] PDF sem texto extraível, recorrendo ao OCR das imagens...")
+	images, err := pdf.PageImages(fileB64)
+	if err != nil {
+		return "", fmt.Errorf("PDF sem texto e sem imagem legível: %w", err)
+	}
+	var pages []string
+	for _, img := range images {
+		t, err := c.ocrImage(ctx, img.B64, img.Mime, resumeOCRPrompt)
+		if err != nil {
+			return "", err
+		}
+		pages = append(pages, t)
+	}
+	text = strings.TrimSpace(strings.Join(pages, "\n"))
+	if text == "" {
+		return "", fmt.Errorf("OCR do PDF não retornou texto")
+	}
+	return text, nil
+}
+
+// Mesmos prompts do OCR do Gemini (ver gemini/client.go): transcrição literal,
+// porque o texto lido vira vaga indexada ou base do matching.
+const ocrPrompt = `Transcreva TODO o texto visível nesta imagem, que é o anúncio de uma vaga de emprego publicado em um grupo de WhatsApp.
+Copie literalmente: cargo, requisitos, local, salário e principalmente o e-mail ou telefone de contato para candidatura.
+Não resuma, não interprete e não complete o que não está escrito.
+Se a imagem não contiver texto legível, responda com uma string vazia.`
+
+const resumeOCRPrompt = `Transcreva TODO o texto visível neste documento, que é o currículo de um candidato.
+Copie literalmente: nome, contato, objetivo, experiências, formação, cursos e habilidades, na ordem em que aparecem.
+Não resuma, não interprete e não complete o que não está escrito.
+Se o documento não contiver texto legível, responda com uma string vazia.`
+
+// ocrImage manda a imagem ao modelo com visão e devolve o texto transcrito.
+func (c *deepseekClient) ocrImage(ctx context.Context, fileB64, fileMime, prompt string) (string, error) {
+	if c.apiKey == "" {
+		return "", fmt.Errorf("deepseek client is misconfigured: api key is required")
+	}
+	if idx := strings.Index(fileB64, ","); idx != -1 {
+		fileB64 = fileB64[idx+1:]
+	}
+	fileB64 = strings.Join(strings.Fields(fileB64), "")
+
+	log.Printf("[DeepSeekClient] OCR: enviando %s (%d bytes em base64)...", fileMime, len(fileB64))
+	text, err := c.chat(ctx, []chatMessage{{
+		Role: "user",
+		Content: []contentPart{
+			{Type: "text", Text: prompt},
+			{Type: "image_url", ImageURL: &imageURL{URL: "data:" + fileMime + ";base64," + fileB64, Detail: "high"}},
+		},
+	}}, false)
+	if err != nil {
+		return "", err
+	}
+	text = strings.TrimSpace(text)
+	log.Printf("[DeepSeekClient] OCR: %d caracteres transcritos.", len(text))
+	return text, nil
 }

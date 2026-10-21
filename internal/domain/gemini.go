@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"fmt"
 )
 
 // Match é uma vaga que a LLM confirmou como compatível. Index é o índice na
@@ -31,4 +32,16 @@ type GeminiService interface {
 	MatchResume(ctx context.Context, fileB64 string, fileMime string, vacancies []string) (*MatchResult, error)
 	GetEmbeddings(ctx context.Context, texts []string) ([][]float32, error)
 	ExtractText(ctx context.Context, fileB64 string, fileMime string) (string, error)
+}
+
+// StatusError é a resposta não-200 de um provider de LLM; o código HTTP deixa o
+// fallback decidir se vale tentar de novo.
+type StatusError struct {
+	Provider string
+	Code     int
+	Body     string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s api returned status code %d: %s", e.Provider, e.Code, e.Body)
 }

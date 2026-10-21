@@ -26,7 +26,7 @@ type geminiClient struct {
 // the native HTTP client.
 func NewGeminiClient(apiKey, model string) domain.GeminiService {
 	if model == "" {
-		model = "gemini-2.5-flash"
+		model = "gemini-3.8-flash"
 	}
 	return &geminiClient{
 		apiKey: apiKey,
@@ -197,7 +197,7 @@ func (c *geminiClient) MatchResume(ctx context.Context, fileB64 string, fileMime
 	if resp.StatusCode != http.StatusOK {
 		respBytes, _ := io.ReadAll(resp.Body)
 		log.Printf("[GeminiClient] Error response body: %s", string(respBytes))
-		return nil, fmt.Errorf("gemini api returned status code %d: %s", resp.StatusCode, string(respBytes))
+		return nil, &domain.StatusError{Provider: "gemini", Code: resp.StatusCode, Body: string(respBytes)}
 	}
 
 	var geminiRes geminiResponse
@@ -228,12 +228,25 @@ func (c *geminiClient) GetEmbeddings(ctx context.Context, texts []string) ([][]f
 }
 
 // ExtractText extrai texto de um documento. Imagem vai para o OCR multimodal do
-// Gemini; PDF e texto puro continuam no parser local, que não custa chamada de API.
+// Gemini; PDF e texto puro ficam no parser local, que não custa chamada de API,
+// exceto PDF sem camada de texto (currículo exportado como imagem), que vai
+// inteiro para o OCR.
 func (c *geminiClient) ExtractText(ctx context.Context, fileB64 string, fileMime string) (string, error) {
 	if strings.HasPrefix(fileMime, "image/") {
-		return c.ocrImage(ctx, fileB64, fileMime)
+		return c.ocrImage(ctx, fileB64, fileMime, ocrPrompt)
 	}
-	return pdf.ExtractTextFromBase64(fileB64, fileMime)
+	text, err := pdf.ExtractTextFromBase64(fileB64, fileMime)
+	if err != nil || strings.TrimSpace(text) != "" || !strings.Contains(fileMime, "pdf") {
+		return text, err
+	}
+	log.Println("[GeminiClient] PDF sem texto extraível, recorrendo ao OCR...")
+	text, err = c.ocrImage(ctx, fileB64, "application/pdf", resumeOCRPrompt)
+	if err == nil && text == "" {
+		// Erro em vez de texto vazio: o fallback tenta o outro provedor e o
+		// matching não segue com currículo em branco.
+		return "", fmt.Errorf("OCR do PDF não retornou texto")
+	}
+	return text, err
 }
 
 // ocrPrompt pede transcrição, não interpretação: o texto lido vira uma vaga que
@@ -244,9 +257,17 @@ Copie literalmente: cargo, requisitos, local, salário e principalmente o e-mail
 Não resuma, não interprete e não complete o que não está escrito.
 Se a imagem não contiver texto legível, responda com uma string vazia.`
 
-// ocrImage manda a imagem ao Gemini e devolve o texto transcrito. Usa o mesmo
+// resumeOCRPrompt é o equivalente do ocrPrompt para currículo em PDF sem camada
+// de texto: o texto vira o embedding e a base do matching, então vale a mesma
+// regra de não inventar.
+const resumeOCRPrompt = `Transcreva TODO o texto visível neste documento, que é o currículo de um candidato.
+Copie literalmente: nome, contato, objetivo, experiências, formação, cursos e habilidades, na ordem em que aparecem.
+Não resuma, não interprete e não complete o que não está escrito.
+Se o documento não contiver texto legível, responda com uma string vazia.`
+
+// ocrImage manda a imagem (ou PDF) ao Gemini e devolve o texto transcrito. Usa o mesmo
 // endpoint do MatchResume, sem responseSchema: aqui a resposta é texto puro.
-func (c *geminiClient) ocrImage(ctx context.Context, fileB64 string, fileMime string) (string, error) {
+func (c *geminiClient) ocrImage(ctx context.Context, fileB64, fileMime, prompt string) (string, error) {
 	if c.apiKey == "" {
 		return "", fmt.Errorf("gemini client is misconfigured: api key is required")
 	}
@@ -261,7 +282,7 @@ func (c *geminiClient) ocrImage(ctx context.Context, fileB64 string, fileMime st
 			{
 				Parts: []part{
 					{InlineData: &inlineData{MimeType: fileMime, Data: fileB64}},
-					{Text: ocrPrompt},
+					{Text: prompt},
 				},
 			},
 		},
@@ -280,7 +301,7 @@ func (c *geminiClient) ocrImage(ctx context.Context, fileB64 string, fileMime st
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", c.apiKey)
 
-	log.Printf("[GeminiClient] OCR: enviando imagem %s (payload de %d bytes)...", fileMime, len(jsonBytes))
+	log.Printf("[GeminiClient] OCR: enviando %s (payload de %d bytes)...", fileMime, len(jsonBytes))
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("http request to gemini failed: %w", err)
@@ -289,7 +310,7 @@ func (c *geminiClient) ocrImage(ctx context.Context, fileB64 string, fileMime st
 
 	if resp.StatusCode != http.StatusOK {
 		respBytes, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("gemini api returned status code %d: %s", resp.StatusCode, string(respBytes))
+		return "", &domain.StatusError{Provider: "gemini", Code: resp.StatusCode, Body: string(respBytes)}
 	}
 
 	var geminiRes geminiResponse

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"api/internal/domain"
 )
 
 func TestApplicationMessage(t *testing.T) {
@@ -22,16 +24,16 @@ func TestApplicationMessage(t *testing.T) {
 		role string
 		want string
 	}{
-		{"madrugada", at(3), "Dev Backend", "Boa noite,\n\nCandidato-me à vaga de Dev Backend. Currículo em anexo para avaliação."},
-		{"manhã", at(9), "Dev Backend", "Bom dia,\n\nCandidato-me à vaga de Dev Backend. Currículo em anexo para avaliação."},
-		{"meio-dia vira tarde", at(12), "Dev Backend", "Boa tarde,\n\nCandidato-me à vaga de Dev Backend. Currículo em anexo para avaliação."},
-		{"18h vira noite", at(18), "Dev Backend", "Boa noite,\n\nCandidato-me à vaga de Dev Backend. Currículo em anexo para avaliação."},
-		{"sem cargo", at(9), "", "Bom dia,\n\nCandidato-me à vaga divulgada. Currículo em anexo para avaliação."},
+		{"madrugada", at(3), "Dev Backend", "Boa noite,\n\nEstou intermediando uma candidatura à vaga de Dev Backend. O currículo está em anexo, com o contato direto da pessoa candidata. Por favor, responda a ela por esse contato e não a este número."},
+		{"manhã", at(9), "Dev Backend", "Bom dia,\n\nEstou intermediando uma candidatura à vaga de Dev Backend. O currículo está em anexo, com o contato direto da pessoa candidata. Por favor, responda a ela por esse contato e não a este número."},
+		{"meio-dia vira tarde", at(12), "Dev Backend", "Boa tarde,\n\nEstou intermediando uma candidatura à vaga de Dev Backend. O currículo está em anexo, com o contato direto da pessoa candidata. Por favor, responda a ela por esse contato e não a este número."},
+		{"18h vira noite", at(18), "Dev Backend", "Boa noite,\n\nEstou intermediando uma candidatura à vaga de Dev Backend. O currículo está em anexo, com o contato direto da pessoa candidata. Por favor, responda a ela por esse contato e não a este número."},
+		{"sem cargo", at(9), "", "Bom dia,\n\nEstou intermediando uma candidatura à vaga divulgada. O currículo está em anexo, com o contato direto da pessoa candidata. Por favor, responda a ela por esse contato e não a este número."},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := applicationMessage(tc.role, tc.when); got != tc.want {
+			if got := applicationMessage(nil, tc.role, tc.when); got != tc.want {
 				t.Errorf("applicationMessage()\n got: %q\nwant: %q", got, tc.want)
 			}
 		})
@@ -39,8 +41,23 @@ func TestApplicationMessage(t *testing.T) {
 
 	// A saudação segue o fuso configurado, não o do relógio que chega: 23h em SP
 	// é 02h do dia seguinte em UTC, e ainda assim é "Boa noite".
-	if got := applicationMessage("", at(23).UTC()); !strings.HasPrefix(got, "Boa noite,") {
+	if got := applicationMessage(nil, "", at(23).UTC()); !strings.HasPrefix(got, "Boa noite,") {
 		t.Errorf("saudação ignorou o fuso configurado: %q", got)
+	}
+}
+
+func TestApplicationMessageTemplate(t *testing.T) {
+	now := time.Date(2026, 8, 30, 9, 0, 0, 0, messageTZ)
+	p := &domain.CandidateProfile{CandidateName: "Ana", CandidateContact: "5561900000000", MessageTemplate: "{saudacao}! {nome} ({contato}) {vaga}/{cargo}."}
+	if got, want := applicationMessage(p, "Dev", now), "Bom dia! Ana (5561900000000) à vaga de Dev/Dev."; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	// Template vazio cai no padrão; nome vazio some em vez de sair literal.
+	if got := applicationMessage(&domain.CandidateProfile{}, "Dev", now); got != applicationMessage(nil, "Dev", now) {
+		t.Errorf("template vazio não usou o padrão: %q", got)
+	}
+	if got := applicationMessage(&domain.CandidateProfile{MessageTemplate: "[{nome}]"}, "", now); got != "[]" {
+		t.Errorf("got %q", got)
 	}
 }
 
