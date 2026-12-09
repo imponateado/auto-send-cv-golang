@@ -23,6 +23,7 @@ import (
 	"api/internal/infra/multillm"
 	"api/internal/infra/ollama"
 	"api/internal/infra/whatsapp"
+	"api/internal/prompt"
 	"api/internal/service"
 )
 
@@ -69,6 +70,12 @@ func main() {
 	waManager, err := whatsapp.NewWhatsMeowManager("./db/whatsapp.db")
 	if err != nil {
 		log.Fatalf("Failed to initialize whatsmeow manager: %v", err)
+	}
+
+	// Cria o MatchPrompt.MD com o texto padrão na primeira execução, para o
+	// usuário encontrá-lo ao lado do executável. Ele é relido a cada match.
+	if err := prompt.EnsureMatchFile(); err != nil {
+		log.Printf("Warning: failed to create %s (the default prompt will be used): %v", prompt.MatchFile, err)
 	}
 
 	geminiKey := os.Getenv("GEMINI_API_KEY")
@@ -124,6 +131,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	handler.NewOAuthHandler(credsRepo, cfg.OAuth).RegisterRoutes(mux)
+	handler.NewPromptHandler().RegisterRoutes(mux)
 	mux.Handle("GET /", http.FileServerFS(frontend.FS))
 	router := handler.RegisterRoutes(mux, procHandler, credsHandler, candHandler, groupHandler)
 

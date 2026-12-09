@@ -24,6 +24,7 @@
     <button class="tab-btn" data-tab="credenciais">Contas de e-mail</button>
     <button class="tab-btn" data-tab="whatsapp">WhatsApp</button>
     <button class="tab-btn" data-tab="grupos">Grupos</button>
+    <button class="tab-btn" data-tab="prompt">Prompt de Match</button>
   </nav>
 
   <main>
@@ -182,6 +183,29 @@
           <button id="statusBtn">Status do watcher</button>
         </div>
         <div id="bufferResult" class="result"></div>
+      </div>
+    </section>
+
+    <!-- PROMPT DE MATCH -->
+    <section id="prompt" class="tab-panel">
+      <div class="card">
+        <h2>Prompt de Match</h2>
+        <p class="hint">Texto que a IA recebe para decidir quais vagas combinam com o currículo. É o arquivo
+          <code id="promptFile">MatchPrompt.MD</code>, lido a cada match: o que for salvo aqui ou no bloco de notas
+          vale já no próximo match, sem reiniciar.</p>
+        <p class="hint">O formato da resposta (JSON, índice da vaga, canal e contato) é acrescentado pelo sistema e
+          não precisa estar aqui. Comentários <code>&lt;!-- ... --&gt;</code> não são enviados à IA.</p>
+        <p id="promptVars" class="hint"></p>
+        <form id="promptForm">
+          <textarea id="promptText" class="code-editor" rows="24" spellcheck="false"></textarea>
+          <p id="promptCounter" class="hint"></p>
+          <div class="btn-row">
+            <button type="submit">Salvar</button>
+            <button type="button" id="promptReloadBtn">Recarregar do arquivo</button>
+            <button type="button" id="promptDefaultBtn">Restaurar padrão</button>
+          </div>
+        </form>
+        <div id="promptResult" class="result"></div>
       </div>
     </section>
 

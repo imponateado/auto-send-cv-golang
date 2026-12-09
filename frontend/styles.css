@@ -136,6 +136,16 @@ input, textarea, select {
 
 textarea { resize: vertical; }
 
+.code-editor {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  tab-size: 2;
+  min-height: 20rem;
+  width: 100%;
+  box-sizing: border-box;
+}
+
 button {
   background: var(--accent);
   border: none;

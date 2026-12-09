@@ -37,3 +37,6 @@ vendor/
 # Log files
 log_*.txt
 internal/service/log_*.txt
+
+# Prompt de matching editado pelo usuário (o padrão fica embutido no binário)
+/MatchPrompt.MD

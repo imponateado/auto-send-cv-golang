@@ -13,6 +13,7 @@ import (
 
 	"api/internal/domain"
 	"api/internal/infra/pdf"
+	"api/internal/prompt"
 )
 
 type deepseekClient struct {
@@ -91,30 +92,16 @@ func (c *deepseekClient) MatchResume(ctx context.Context, fileB64 string, fileMi
 		return nil, fmt.Errorf("currículo sem texto legível")
 	}
 
-	var builder strings.Builder
-	builder.WriteString("Abaixo está o texto extraído do currículo de um candidato e uma lista de vagas de emprego.\n")
-	builder.WriteString("Analise o currículo e compare-o com cada uma das vagas.\n")
-	builder.WriteString("Retorne no formato JSON estruturado quais vagas dão match com o candidato.\n")
-	builder.WriteString("Para cada match, identifique: o index da vaga na lista, o cargo, o motivo, o canal de contato ('email' ou 'whatsapp') e o email ou telefone de destino indicado no texto da vaga.\n")
-	builder.WriteString("O campo 'role' é o cargo copiado do anúncio, sem inventar nem reescrever, porque vai literalmente na mensagem enviada ao recrutador. Se o anúncio não disser o cargo, retorne string vazia.\n")
-	builder.WriteString("Se o canal de contato for 'whatsapp', o contact_target deve conter APENAS dígitos, incluindo o código do país do Brasil (55) antes do DDD, sem parênteses, espaços ou hífens (ex: \"(61) 99205-5310\" vira \"5561992055310\").\n\n")
-	builder.WriteString("A resposta DEVE ser um objeto JSON válido seguindo estritamente este formato:\n")
-	builder.WriteString("{\n  \"matches\": [\n    {\n      \"index\": 0,\n      \"role\": \"cargo copiado do anúncio\",\n      \"reason\": \"motivo detalhado em português\",\n      \"contact_type\": \"email\" ou \"whatsapp\",\n      \"contact_target\": \"email ou telefone (somente dígitos com código do país se whatsapp)\"\n    }\n  ]\n}\n\n")
-	builder.WriteString("Currículo do Candidato:\n")
-	builder.WriteString(resumeText)
-	builder.WriteString("\n\nLista de Vagas:\n")
-	for i, v := range vacancies {
-		builder.WriteString(fmt.Sprintf("%d: %s\n", i, v))
-	}
-
+	// A persona e o critério estão no MatchPrompt.MD; o system prompt só garante
+	// a resposta em JSON, que o parse abaixo exige.
 	messages := []chatMessage{
 		{
 			Role:    "system",
-			Content: "Você é um assistente de recrutamento e seleção especialista em compatibilidade de currículos com vagas de emprego. Você responde apenas com o JSON estruturado solicitado.",
+			Content: "Você responde apenas com o JSON estruturado solicitado.",
 		},
 		{
 			Role:    "user",
-			Content: builder.String(),
+			Content: prompt.BuildMatch(resumeText, vacancies),
 		},
 	}
 

@@ -83,6 +83,8 @@ A API expõe os seguintes endpoints sob `/api/v1`:
 | GET | `/api/v1/matches` | Lista o histórico de execuções de match (em memória) |
 | GET | `/api/v1/matches/{id}` | Consulta um item do histórico de matches |
 | DELETE | `/api/v1/matches/{id}` | Remove um item do histórico de matches |
+| GET | `/api/v1/match-prompt` | Lê o `MatchPrompt.MD` (prompt de matching), o texto padrão e as variáveis |
+| PUT | `/api/v1/match-prompt` | Grava o `MatchPrompt.MD`; vale a partir do próximo match |
 
 **Currículo salvo (match automático):**
 
@@ -211,6 +213,24 @@ histórico, então recadastrar o currículo não reabre as vagas já disparadas.
 > **Ao ligar isso pela primeira vez**, as vagas já indexadas do dia entram todas na
 > primeira rodada. Se não for o que você quer, rode `POST /api/v1/vacancies/clear` antes.
 
+### Prompt de Matching (`MatchPrompt.MD`)
+
+O texto que a IA recebe para decidir quais vagas combinam com o currículo fica no arquivo
+`MatchPrompt.MD`, na pasta de onde a API roda (ao lado do `.env` e do `api.exe`). Ele é
+criado com o texto padrão na primeira execução e **relido a cada match**, então dá para
+editar no bloco de notas ou na aba **Prompt de Match** do painel sem reiniciar.
+
+- `{curriculo}` vira o texto do currículo (no Gemini, que recebe o PDF anexado, vira
+  "(currículo em anexo)") e `{vagas}` a lista numerada de vagas. Se faltar alguma, ela é
+  acrescentada no fim.
+- Comentários `<!-- ... -->` não são enviados à IA.
+- O formato da resposta (JSON, índice, cargo, canal e contato de candidatura) é sempre
+  acrescentado pelo sistema depois do texto do arquivo: o disparo depende dele e ele não é
+  editável.
+- Arquivo apagado ou vazio volta ao padrão, embutido no binário
+  ([internal/prompt/MatchPrompt.default.md](internal/prompt/MatchPrompt.default.md)).
+- O arquivo está no `.gitignore`: é configuração de cada instalação, como o `.env`.
+
 ### Credenciais de E-mail (OAuth2) e WhatsApp
 
 No painel, abra **Contas de e-mail**, escolha **Conectar com Google** ou **Conectar com Microsoft** e autorize o acesso na tela do provedor. Ao concluir, você retorna à mesma aba com a conta cadastrada. O e-mail é identificado pela conta autorizada; o candidato não precisa informar Client ID, Client Secret ou Refresh Token.
@@ -324,6 +344,8 @@ Função solta: `ProfileID(email, phone)` devolve a identidade do candidato, que
 | `result` | Redireciona de volta ao painel com o resultado |
 | `requestJSON` | Faz uma requisição ao provedor e decodifica o JSON |
 | `hasSendScope` | Verifica se o escopo de envio foi concedido |
+
+**`PromptHandler`** ([prompt_handler.go](internal/handler/prompt_handler.go)): `NewPromptHandler`, `RegisterRoutes`, `GetMatchPrompt`, `SaveMatchPrompt`.
 
 **Rotas e middlewares** ([handler.go](internal/handler/handler.go)): `RegisterRoutes` (monta o mux com os middlewares), `corsMiddleware`, `loggingMiddleware`, `recoveryMiddleware`, `newResponseWriter` / `responseWriter.WriteHeader` (captura o status para o log).
 

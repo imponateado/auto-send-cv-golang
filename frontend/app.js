@@ -519,3 +519,67 @@ document.getElementById('statusBtn').addEventListener('click', async () => {
     renderJson(el, data);
   });
 });
+
+// ---------- Prompt de Match ----------
+// O arquivo MatchPrompt.MD é a fonte da verdade: pode ter sido editado no bloco
+// de notas, então a aba relê ao abrir, exceto se houver edição não salva aqui.
+const promptEls = {
+  text: document.getElementById('promptText'),
+  counter: document.getElementById('promptCounter'),
+  result: document.getElementById('promptResult'),
+};
+let promptInfo = { content: '', default: '', variables: [], max_length: 0 };
+
+function promptDirty() {
+  return promptEls.text.value !== promptInfo.content;
+}
+
+function renderPromptCounter() {
+  const n = [...promptEls.text.value].length;
+  promptEls.counter.textContent = `${n} / ${promptInfo.max_length || '?'} caracteres`
+    + (promptDirty() ? ' — alterações não salvas' : '');
+}
+
+function applyPromptInfo(data) {
+  promptInfo = data;
+  promptEls.text.value = data.content;
+  document.getElementById('promptFile').textContent = data.file;
+  document.getElementById('promptVars').textContent = 'Variáveis: ' + data.variables.join(' ')
+    + ' (se faltar alguma, ela é acrescentada no fim)';
+  renderPromptCounter();
+}
+
+async function loadMatchPrompt() {
+  await handle(promptEls.result, async () => {
+    applyPromptInfo(await api('/api/v1/match-prompt'));
+    promptEls.result.innerHTML = '';
+  });
+}
+
+document.querySelector('[data-tab="prompt"]').addEventListener('click', () => {
+  if (!promptDirty()) loadMatchPrompt();
+});
+promptEls.text.addEventListener('input', renderPromptCounter);
+document.getElementById('promptReloadBtn').addEventListener('click', () => {
+  if (promptDirty() && !confirm('Descartar as alterações não salvas e recarregar o arquivo?')) return;
+  loadMatchPrompt();
+});
+document.getElementById('promptDefaultBtn').addEventListener('click', () => {
+  promptEls.text.value = promptInfo.default;
+  renderPromptCounter();
+  renderMsg(promptEls.result, 'Texto padrão carregado no editor. Clique em Salvar para gravar no arquivo.', 'info');
+});
+document.getElementById('promptForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await handle(promptEls.result, async () => {
+    const data = await api('/api/v1/match-prompt', {
+      method: 'PUT',
+      body: JSON.stringify({ content: promptEls.text.value }),
+    });
+    applyPromptInfo(data);
+    renderMsg(promptEls.result, `Salvo em ${data.file}. Vale a partir do próximo match.`, 'success');
+  });
+});
+window.addEventListener('beforeunload', (e) => {
+  if (promptInfo.content && promptDirty()) e.preventDefault();
+});
