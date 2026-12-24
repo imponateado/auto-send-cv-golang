@@ -28,16 +28,23 @@
   <!-- Compila a ponte do WhatsApp (Go) junto com o projeto e a deixa ao lado da dll. -->
   <PropertyGroup>
     <BridgeDir>$(MSBuildProjectDirectory)/../../whatsapp-bridge/</BridgeDir>
+    <!-- `-r win-x64` vale também para a ponte; sem -r, GOOS/GOARCH vazios são os desta máquina. -->
+    <BridgeOs Condition="$(RuntimeIdentifier.StartsWith('win'))">windows</BridgeOs>
+    <BridgeOs Condition="$(RuntimeIdentifier.StartsWith('linux'))">linux</BridgeOs>
+    <BridgeOs Condition="$(RuntimeIdentifier.StartsWith('osx'))">darwin</BridgeOs>
+    <BridgeArch Condition="$(RuntimeIdentifier.EndsWith('-x64'))">amd64</BridgeArch>
+    <BridgeArch Condition="$(RuntimeIdentifier.EndsWith('-arm64'))">arm64</BridgeArch>
+    <BridgeArch Condition="$(RuntimeIdentifier.EndsWith('-x86'))">386</BridgeArch>
     <BridgeExe>whatsapp-bridge</BridgeExe>
-    <BridgeExe Condition="$([MSBuild]::IsOSPlatform('Windows'))">whatsapp-bridge.exe</BridgeExe>
-    <BridgeOut>$(MSBuildProjectDirectory)/obj/bridge/$(BridgeExe)</BridgeOut>
+    <BridgeExe Condition="'$(BridgeOs)' == 'windows' Or ('$(BridgeOs)' == '' And $([MSBuild]::IsOSPlatform('Windows')))">whatsapp-bridge.exe</BridgeExe>
+    <BridgeOut>$(MSBuildProjectDirectory)/obj/bridge/$(RuntimeIdentifier)/$(BridgeExe)</BridgeOut>
   </PropertyGroup>
   <ItemGroup>
     <BridgeSource Include="$(BridgeDir)*.go;$(BridgeDir)go.mod;$(BridgeDir)go.sum" />
     <None Include="$(BridgeOut)" Link="$(BridgeExe)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildWhatsAppBridge" BeforeTargets="BeforeBuild;AssignTargetPaths" Inputs="@(BridgeSource)" Outputs="$(BridgeOut)">
-    <Exec Command="go build -o &quot;$(BridgeOut)&quot; ." WorkingDirectory="$(BridgeDir)" EnvironmentVariables="CGO_ENABLED=0" />
+    <Exec Command="go build -o &quot;$(BridgeOut)&quot; ." WorkingDirectory="$(BridgeDir)" EnvironmentVariables="CGO_ENABLED=0;GOOS=$(BridgeOs);GOARCH=$(BridgeArch)" />
   </Target>
 
 </Project>
