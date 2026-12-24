@@ -10,7 +10,7 @@ public class AlreadyAuthenticatedException() : Exception("already authenticated"
 
 public class WhatsAppManager(BridgeCall call) : IWhatsAppSender
 {
-    /// <summary>Acima disso a imagem não caberia bem inline na requisição do Gemini.</summary>
+    /// <summary>Acima disso a imagem não caberia bem inline na requisição da LLM.</summary>
     private const long MaxOcrImageBytes = 5 << 20;
 
     private static readonly TimeSpan MediaDownloadTimeout = TimeSpan.FromMinutes(2);

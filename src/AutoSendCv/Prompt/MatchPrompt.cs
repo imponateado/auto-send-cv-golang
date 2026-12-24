@@ -20,9 +20,6 @@ public static partial class MatchPrompt
     /// <summary>O texto vai em toda chamada de matching: um prompt enorme é custo e contexto gastos à toa.</summary>
     public const int MaxMatchPrompt = 20000;
 
-    /// <summary>Substitui {curriculo} quando o currículo vai como anexo (Gemini recebe o PDF inline).</summary>
-    public const string ResumeAttached = "(currículo em anexo)";
-
     [GeneratedRegex("<!--.*?-->", RegexOptions.Singleline)]
     private static partial Regex CommentRegex();
 

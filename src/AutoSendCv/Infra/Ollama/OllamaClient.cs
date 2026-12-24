@@ -15,7 +15,7 @@ public class OllamaClient(string apiUrl, string model) : ILlmService
     private record EmbedResponse(List<float[]> Embeddings);
 
     public Task<MatchResult> MatchResumeAsync(string fileB64, string fileMime, IReadOnlyList<string> vacancies, CancellationToken ct) =>
-        throw new NotSupportedException("ollama client does not support matching resumes (only Gemini/DeepSeek LLM services are supported for matching)");
+        throw new NotSupportedException("ollama client does not support matching resumes");
 
     public async Task<List<float[]>> GetEmbeddingsAsync(IReadOnlyList<string> texts, CancellationToken ct)
     {

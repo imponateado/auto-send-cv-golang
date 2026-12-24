@@ -2,10 +2,9 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AutoSendCv.Domain;
-using AutoSendCv.Infra.DeepSeek;
-using AutoSendCv.Infra.Gemini;
 using AutoSendCv.Infra.MultiLlm;
 using AutoSendCv.Infra.Ollama;
+using AutoSendCv.Infra.OpenAi;
 
 namespace AutoSendCv.Tests;
 
@@ -29,7 +28,7 @@ public sealed class FakeApi : IDisposable
             foreach (var (status, body) in replies)
             {
                 var context = await _listener.GetContextAsync();
-                Requests.Add((context.Request.Url!.AbsolutePath, context.Request.Headers["x-goog-api-key"] ?? context.Request.Headers["Authorization"],
+                Requests.Add((context.Request.Url!.AbsolutePath, context.Request.Headers["Authorization"],
                     (await JsonNode.ParseAsync(context.Request.InputStream))!));
                 context.Response.StatusCode = status;
                 await context.Response.OutputStream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(body));
@@ -38,8 +37,7 @@ public sealed class FakeApi : IDisposable
         });
     }
 
-    public static (int, string) Gemini(string text) => (200, JsonSerializer.Serialize(new { candidates = new[] { new { content = new { parts = new[] { new { text } } } } } }));
-    public static (int, string) DeepSeek(string content) => (200, JsonSerializer.Serialize(new { choices = new[] { new { message = new { content } } } }));
+    public static (int, string) Chat(string content) => (200, JsonSerializer.Serialize(new { choices = new[] { new { message = new { content } } } }));
     public void Dispose() => _listener.Close();
 }
 
@@ -48,84 +46,84 @@ public class LlmTests
 {
     private const string OneMatch = """{"matches":[{"index":0,"role":null,"reason":"ok","contact_type":"email","contact_target":"rh@empresa.com"}]}""";
 
-    [Fact]
-    public async Task Gemini_requires_key() =>
-        await Assert.ThrowsAsync<InvalidOperationException>(() => new GeminiClient("", "").MatchResumeAsync("b64", "application/pdf", ["vaga"], default));
+    private static OpenAiClient Client(FakeApi api) => new(new(api.Url, "m", "k"));
 
     [Fact]
-    public async Task Gemini_match_sends_resume_inline_and_parses_result()
+    public async Task Missing_configuration_is_an_error() =>
+        Assert.Contains("OPENAI_API_HOST", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new OpenAiClient(new("", "")).ExtractTextAsync("aGVsbG8=", "image/png", default))).Message);
+
+    [Theory]
+    [InlineData(OneMatch)]
+    [InlineData("Aqui está:\n```json\n" + OneMatch + "\n```")]
+    public async Task Match_embeds_the_resume_and_parses_the_result(string reply)
     {
-        using var api = new FakeApi(FakeApi.Gemini(OneMatch));
-        var result = await new GeminiClient("test-key", "m", api.Url).MatchResumeAsync("data:application/pdf;base64,aGVs bG8=", "application/pdf", ["Vaga Go"], default);
+        using var api = new FakeApi(FakeApi.Chat(reply));
+        var result = await Client(api).MatchResumeAsync(Convert.ToBase64String("Meu CV"u8), "text/plain", ["Vaga Go"], default);
 
         var match = Assert.Single(result.Matches);
         Assert.Equal((0, "", "email", "rh@empresa.com"), (match.Index, match.Role, match.ContactType, match.ContactTarget));
         var (path, key, body) = Assert.Single(api.Requests);
-        Assert.Equal(("/models/m:generateContent", "test-key"), (path, key));
-        Assert.Equal("aGVsbG8=", (string?)body["contents"]![0]!["parts"]![0]!["inlineData"]!["data"]);
-        Assert.Contains("0: Vaga Go", (string?)body["contents"]![0]!["parts"]![1]!["text"]);
-        Assert.Equal("OBJECT", (string?)body["generationConfig"]!["responseSchema"]!["type"]);
+        Assert.Equal(("/chat/completions", "Bearer k", "m"), (path, key, (string?)body["model"]));
+        Assert.Contains("Meu CV", (string?)body["messages"]![1]!["content"]);
+        Assert.Contains("0: Vaga Go", (string?)body["messages"]![1]!["content"]);
+        Assert.Equal("json_object", (string?)body["response_format"]!["type"]);
+        Assert.Null(body["temperature"]);
     }
 
     [Fact]
-    public async Task Gemini_extracts_image_by_ocr_and_scanned_pdf_whole()
+    public async Task Answer_without_json_is_an_error()
     {
-        using var api = new FakeApi(FakeApi.Gemini("VAGA rh@empresa.com"), FakeApi.Gemini("Fulano de Tal"), FakeApi.Gemini("  "));
-        var client = new GeminiClient("k", "m", api.Url);
-        Assert.Equal("VAGA rh@empresa.com", await client.ExtractTextAsync("aGVsbG8=", "image/jpeg", default));
-        Assert.Equal("Fulano de Tal", await client.ExtractTextAsync(TestData.ImageOnlyPdfB64(), "application/pdf", default));
-        Assert.Equal("application/pdf", (string?)api.Requests[1].Body["contents"]![0]!["parts"]![0]!["inlineData"]!["mimeType"]);
-        // OCR vazio é erro, para o fallback tentar o outro provedor.
-        await Assert.ThrowsAnyAsync<Exception>(() => client.ExtractTextAsync(TestData.ImageOnlyPdfB64(), "application/pdf", default));
+        using var api = new FakeApi(FakeApi.Chat("não sei"));
+        await Assert.ThrowsAsync<JsonException>(() => Client(api).MatchResumeAsync(Convert.ToBase64String("CV"u8), "text/plain", ["Vaga"], default));
+    }
+
+    [Fact]
+    public async Task Optional_settings_reach_the_request()
+    {
+        using var api = new FakeApi(FakeApi.Chat("VAGA"), FakeApi.Chat(OneMatch));
+        var client = new OpenAiClient(new(api.Url + "/", "texto", VisionModel: "visao", Temperature: 0.2));
+        await client.ExtractTextAsync("aGVsbG8=", "image/png", default);
+        await client.MatchResumeAsync(Convert.ToBase64String("CV"u8), "text/plain", ["Vaga"], default);
+        Assert.Equal(["visao", "texto"], api.Requests.Select(r => (string?)r.Body["model"]));
+        Assert.Equal(0.2, (double?)api.Requests[0].Body["temperature"]);
+        Assert.Equal(("/chat/completions", null), (api.Requests[0].Path, api.Requests[0].Key)); // sem chave, sem cabeçalho
+    }
+
+    [Fact]
+    public async Task Images_go_as_data_url()
+    {
+        using var api = new FakeApi(FakeApi.Chat("VAGA"), FakeApi.Chat("Fulano de Tal"));
+        Assert.Equal("VAGA", await Client(api).ExtractTextAsync("aGVsbG8=", "image/jpeg", default));
+        Assert.Equal("Fulano de Tal", await Client(api).ExtractTextAsync(TestData.ImageOnlyPdfB64(), "application/pdf", default));
+
+        string? ImageUrl(int i) => (string?)api.Requests[i].Body["messages"]![0]!["content"]![1]!["image_url"]!["url"];
+        Assert.Equal("data:image/jpeg;base64,aGVsbG8=", ImageUrl(0));
+        Assert.StartsWith("data:image/png;base64,iVBOR", ImageUrl(1));
+    }
+
+    // Currículo sem texto ia vazio no prompt e a resposta era sempre zero matches, sem erro nenhum.
+    [Fact]
+    public async Task Blank_resume_is_an_error()
+    {
+        using var api = new FakeApi(FakeApi.Chat(" "));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Client(api).MatchResumeAsync(TestData.ImageOnlyPdfB64(), "application/pdf", ["vaga"], default));
+        Assert.Single(api.Requests);
     }
 
     [Fact]
     public async Task Garbage_pdf_fails_without_calling_the_api()
     {
         using var api = new FakeApi();
-        await Assert.ThrowsAnyAsync<Exception>(() => new GeminiClient("k", "m", api.Url).ExtractTextAsync("bm90IGEgcGRm", "application/pdf", default));
+        await Assert.ThrowsAnyAsync<Exception>(() => Client(api).ExtractTextAsync("bm90IGEgcGRm", "application/pdf", default));
         Assert.Empty(api.Requests);
     }
 
     [Fact]
-    public async Task Error_status_carries_the_provider_and_code()
+    public async Task Error_status_carries_the_code()
     {
         using var api = new FakeApi((429, "quota"));
-        var e = await Assert.ThrowsAsync<LlmStatusException>(() => new GeminiClient("k", "m", api.Url).ExtractTextAsync("aGVsbG8=", "image/png", default));
-        Assert.Equal(("gemini", 429), (e.Provider, e.Code));
-    }
-
-    [Fact]
-    public async Task DeepSeek_sends_images_as_data_url()
-    {
-        using var api = new FakeApi(FakeApi.DeepSeek("VAGA"), FakeApi.DeepSeek("Fulano de Tal"));
-        var client = new DeepSeekClient("k", "m", api.Url);
-        Assert.Equal("VAGA", await client.ExtractTextAsync("aGVsbG8=", "image/jpeg", default));
-        Assert.Equal("Fulano de Tal", await client.ExtractTextAsync(TestData.ImageOnlyPdfB64(), "application/pdf", default));
-
-        string? ImageUrl(int i) => (string?)api.Requests[i].Body["messages"]![0]!["content"]![1]!["image_url"]!["url"];
-        Assert.Equal("data:image/jpeg;base64,aGVsbG8=", ImageUrl(0));
-        Assert.StartsWith("data:image/png;base64,iVBOR", ImageUrl(1));
-        Assert.Equal("Bearer k", api.Requests[0].Key);
-    }
-
-    // Currículo sem texto ia vazio no prompt e a resposta era sempre zero matches, sem erro nenhum.
-    [Fact]
-    public async Task DeepSeek_blank_resume_is_an_error()
-    {
-        using var api = new FakeApi(FakeApi.DeepSeek(""));
-        await Assert.ThrowsAnyAsync<Exception>(() => new DeepSeekClient("k", "m", api.Url).MatchResumeAsync(TestData.ImageOnlyPdfB64(), "application/pdf", ["vaga"], default));
-        Assert.Single(api.Requests);
-    }
-
-    [Fact]
-    public async Task DeepSeek_match_embeds_resume_text()
-    {
-        using var api = new FakeApi(FakeApi.DeepSeek(OneMatch));
-        var result = await new DeepSeekClient("k", "m", api.Url).MatchResumeAsync(Convert.ToBase64String("Meu CV"u8), "text/plain", ["Vaga"], default);
-        Assert.Single(result.Matches);
-        Assert.Contains("Meu CV", (string?)api.Requests[0].Body["messages"]![1]!["content"]);
-        Assert.Equal("json_object", (string?)api.Requests[0].Body["response_format"]!["type"]);
+        Assert.Equal(429, (await Assert.ThrowsAsync<LlmStatusException>(() => Client(api).ExtractTextAsync("aGVsbG8=", "image/png", default))).Code);
     }
 
     [Fact]
@@ -150,9 +148,9 @@ public class FallbackTests
             Calls++ < errors.Length ? Task.FromException<string>(errors[Calls - 1]) : Task.FromResult("ok");
     }
 
-    private static LlmStatusException Status(string provider, int code) => new(provider, code, "");
+    private static LlmStatusException Status(int code) => new("host", code, "");
 
-    private static async Task RunAsync(Flaky primary, Flaky secondary, int primaryCalls, int secondaryCalls, CancellationToken ct = default)
+    private static async Task RunAsync(Flaky primary, Flaky? secondary, int primaryCalls, int secondaryCalls, CancellationToken ct = default)
     {
         try
         {
@@ -160,32 +158,43 @@ public class FallbackTests
         }
         finally
         {
-            Assert.Equal((primaryCalls, secondaryCalls), (primary.Calls, secondary.Calls));
+            Assert.Equal((primaryCalls, secondaryCalls), (primary.Calls, secondary?.Calls ?? 0));
         }
     }
 
     [Fact]
-    public Task Retry_succeeds_on_second_attempt() => RunAsync(new(Status("gemini", 503)), new(), 2, 0);
+    public Task Retry_succeeds_on_second_attempt() => RunAsync(new(Status(503)), new(), 2, 0);
 
     [Fact]
-    public Task Exhausted_primary_falls_back() => RunAsync(new(Status("gemini", 503), Status("gemini", 503), Status("gemini", 503)), new(), 3, 1);
+    public Task Exhausted_primary_falls_back() => RunAsync(new(Status(503), Status(503), Status(503)), new(), 3, 1);
 
     [Theory]
     [InlineData(429)]
     [InlineData(401)]
-    public Task Gemini_quota_and_auth_errors_do_not_retry(int code) => RunAsync(new(Status("gemini", code)), new(), 1, 1);
+    public Task Primary_quota_and_auth_errors_go_straight_to_the_fallback(int code) => RunAsync(new(Status(code)), new(), 1, 1);
 
     [Fact]
-    public Task DeepSeek_429_retries() => RunAsync(new(Status("gemini", 401)), new(Status("deepseek", 429)), 1, 2);
+    public Task Last_provider_429_retries() => RunAsync(new(Status(401)), new(Status(429)), 1, 2);
+
+    [Fact]
+    public Task Without_fallback_429_retries() => RunAsync(new(Status(429)), null, 2, 0);
+
+    [Fact]
+    public Task Without_fallback_the_primary_error_surfaces() =>
+        Assert.ThrowsAsync<LlmStatusException>(() => RunAsync(new(Status(401)), null, 1, 0));
 
     // Timeout do HttpClient chega como TaskCanceledException, mas não é cancelamento do chamador.
     [Fact]
-    public Task Http_timeout_retries() => RunAsync(new(new TaskCanceledException()), new(), 2, 0);
+    public async Task Http_timeout_goes_to_the_fallback_or_retries_without_one()
+    {
+        await RunAsync(new(new TaskCanceledException()), new(), 1, 1);
+        await RunAsync(new(new TaskCanceledException()), null, 2, 0);
+    }
 
     [Fact]
     public async Task Both_failing_returns_the_secondary_error()
     {
-        var want = Status("deepseek", 500);
+        var want = Status(500);
         var net = new HttpRequestException("net");
         Assert.Same(want, await Assert.ThrowsAsync<LlmStatusException>(() => RunAsync(new(net, net, net), new(want, want, want), 3, 3)));
     }

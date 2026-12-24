@@ -1,12 +1,12 @@
+using System.Globalization;
 using AutoSendCv;
 using AutoSendCv.Config;
 using AutoSendCv.Domain;
 using AutoSendCv.Handlers;
 using AutoSendCv.Infra.Db;
-using AutoSendCv.Infra.DeepSeek;
-using AutoSendCv.Infra.Gemini;
 using AutoSendCv.Infra.MultiLlm;
 using AutoSendCv.Infra.Ollama;
+using AutoSendCv.Infra.OpenAi;
 using AutoSendCv.Infra.WhatsApp;
 using AutoSendCv.Prompt;
 using AutoSendCv.Services;
@@ -34,14 +34,16 @@ catch (Exception e) when (e is IOException or UnauthorizedAccessException)
 }
 
 static string Env(string key) => AppConfig.EnvOrDefault(key, "");
-var gemini = new GeminiClient(Env("GEMINI_API_KEY"), Env("GEMINI_MODEL"));
-var deepSeek = new DeepSeekClient(Env("DEEPSEEK_API_KEY"), Env("DEEPSEEK_MODEL"));
-ILlmService llm = Env("LLM_PROVIDER") switch
+static OpenAiClient? LlmFromEnv(string prefix)
 {
-    "gemini" => gemini,
-    "deepseek" => deepSeek,
-    _ => new FallbackLlmService(gemini, deepSeek),
-};
+    if (Env(prefix + "_HOST") == "") return null;
+    var temperature = double.TryParse(Env(prefix + "_TEMPERATURE"), CultureInfo.InvariantCulture, out var t) ? t : (double?)null;
+    var timeout = int.TryParse(Env(prefix + "_TIMEOUT_SECONDS"), out var seconds) && seconds > 0 ? seconds : 120;
+    return new OpenAiClient(new(Env(prefix + "_HOST"), Env(prefix + "_MODEL"), Env(prefix + "_KEY"), Env(prefix + "_VISION_MODEL"), temperature, timeout));
+}
+var primary = LlmFromEnv("OPENAI_API");
+if (primary is null) Log.Print("ATENÇÃO: OPENAI_API_HOST não está no .env. O match e a leitura de imagens vão falhar.");
+var llm = new FallbackLlmService(primary ?? new OpenAiClient(new("", "")), LlmFromEnv("OPENAI_FALLBACK_API"));
 
 var orchestrator = new Orchestrator(llm, new OllamaClient(Env("OLLAMA_API_URL"), Env("OLLAMA_MODEL")),
     new VacancyStore(db), credentials, candidates, whatsApp);

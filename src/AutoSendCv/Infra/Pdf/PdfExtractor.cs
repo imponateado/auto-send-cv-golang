@@ -38,21 +38,23 @@ public static class PdfExtractor
     }
 
     /// <summary>
-    /// As imagens das páginas em PNG base64. Serve ao OCR de PDFs sem camada de texto (currículo exportado
+    /// As imagens das páginas em base64, com o mime: JPEG como está no PDF, o resto em PNG. Serve ao OCR de PDFs sem camada de texto (currículo exportado
     /// do Canva como imagem), para provedores que leem imagem mas não PDF.
     /// </summary>
-    // shortcut: JPEG embutido (DCTDecode) dá erro, como na versão em Go; mandar os bytes crus se aparecer currículo assim.
-    public static List<string> PageImages(string base64)
+    public static List<(string Base64, string Mime)> PageImages(string base64)
     {
         using var document = PdfDocument.Open(Convert.FromBase64String(NormalizeBase64(base64)));
-        var images = new List<string>();
+        var images = new List<(string, string)>();
         for (var i = 1; i <= document.NumberOfPages; i++)
         {
             foreach (var image in document.GetPage(i).GetImages())
             {
-                if (!image.TryGetPng(out var png))
+                if (image.RawBytes is [0xFF, 0xD8, ..])
+                    images.Add((Convert.ToBase64String(image.RawBytes), "image/jpeg"));
+                else if (image.TryGetPng(out var png))
+                    images.Add((Convert.ToBase64String(png), "image/png"));
+                else
                     throw new InvalidDataException($"página {i}: formato de imagem não suportado");
-                images.Add(Convert.ToBase64String(png));
             }
         }
         return images.Count > 0 ? images : throw new InvalidDataException("PDF não tem texto nem imagens");

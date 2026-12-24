@@ -25,7 +25,7 @@ public partial class GroupWatcher
     private static readonly TimeSpan AutoMatchTimeout = TimeSpan.FromMinutes(30);
 
     /// <summary>
-    /// Espaça as chamadas de OCR: o free tier do Gemini são 10 requisições por minuto. Ninguém espera por
+    /// Espaça as chamadas de OCR: há plano gratuito limitado a 10 requisições por minuto. Ninguém espera por
     /// este caminho, então minutos aqui não custam nada.
     /// </summary>
     private static readonly TimeSpan OcrMinInterval = TimeSpan.FromSeconds(6);

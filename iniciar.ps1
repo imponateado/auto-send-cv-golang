@@ -7,7 +7,7 @@ Set-Location $PSScriptRoot
 
 if (-not (Test-Path .env)) {
     Copy-Item .env.example .env
-    Write-Host 'Criei o .env a partir do .env.example. Preencha as chaves (GEMINI_API_KEY, DEEPSEEK_API_KEY...), salve e feche o Bloco de Notas para continuar.' -ForegroundColor Yellow
+    Write-Host 'Criei o .env a partir do .env.example. Preencha as chaves (OPENAI_API_HOST, OPENAI_API_MODEL, OPENAI_API_KEY...), salve e feche o Bloco de Notas para continuar.' -ForegroundColor Yellow
     Start-Process notepad .env -Wait
 }
 New-Item -ItemType Directory -Force .tools | Out-Null

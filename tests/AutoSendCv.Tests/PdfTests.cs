@@ -60,9 +60,21 @@ public class PdfTests
         var pdf = ImageOnlyPdf(40, 30);
         Assert.True(string.IsNullOrWhiteSpace(PdfExtractor.ExtractTextFromBase64(pdf, "application/pdf")));
 
-        var png = Convert.FromBase64String(Assert.Single(PdfExtractor.PageImages(pdf)));
+        var (base64, mime) = Assert.Single(PdfExtractor.PageImages(pdf));
+        var png = Convert.FromBase64String(base64);
+        Assert.Equal("image/png", mime);
         Assert.Equal([0x89, (byte)'P', (byte)'N', (byte)'G'], png[..4]);
         Assert.Equal((40, 30), (png[19], png[23])); // largura e altura no IHDR
+    }
+
+    // Currículo escaneado: o JPEG sai do PDF como está.
+    [Fact]
+    public void Embedded_jpeg_is_kept_as_is()
+    {
+        byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9];
+        var pdf = Convert.ToBase64String(BuildPdf("/XObject << /Im1 4 0 R >>", "q 4 0 0 4 0 0 cm /Im1 Do Q", jpeg,
+            "/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode"));
+        Assert.Equal((Convert.ToBase64String(jpeg), "image/jpeg"), Assert.Single(PdfExtractor.PageImages(pdf)));
     }
 
     [Fact]

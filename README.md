@@ -9,7 +9,7 @@ Precisa de:
 - **.NET SDK 10**;
 - **Go 1.26+**, só para compilar a ponte do WhatsApp (o `dotnet build` faz isso sozinho);
 - [Ollama](https://ollama.com) com `ollama pull nomic-embed-text`;
-- chave do Gemini e/ou do DeepSeek.
+- uma LLM com API compatível com a da OpenAI (veja [LLM](#llm)).
 
 **Linux/macOS:**
 
@@ -30,6 +30,14 @@ Pare a versão em Go e copie `.env`, `db/` e `MatchPrompt.MD` para a raiz deste 
 
 > **Não rode as duas versões ao mesmo tempo com o mesmo `whatsapp.db`** (nem com uma cópia dele). As duas usariam a mesma sessão, e o WhatsApp derruba uma delas ou invalida o pareamento.
 
+### LLM
+
+Preencha no `.env` `OPENAI_API_HOST`, `OPENAI_API_MODEL` e `OPENAI_API_KEY`. O host é a URL base, até antes de `/chat/completions`; o `.env.example` traz a de vários provedores. O modelo precisa ler imagens, ou então defina um que leia em `OPENAI_API_VISION_MODEL`.
+
+`OPENAI_FALLBACK_API_*` tem os mesmos campos e é opcional. Cada provedor é tentado até 3 vezes em falha de rede ou erro 5xx. Em 429 ou timeout (`OPENAI_API_TIMEOUT_SECONDS`, 120 s), o primeiro passa direto para o fallback.
+
+`GEMINI_*`, `DEEPSEEK_*` e `LLM_PROVIDER` não são mais lidos. Um `.env` antigo precisa ser convertido.
+
 ### Contas de e-mail (OAuth)
 
 Cadastre no Google ou na Microsoft um aplicativo **Web** com a URI de redirecionamento `<OAUTH_BASE_URL>/api/v1/oauth/google/callback` (ou `/microsoft/callback`) e preencha no `.env` o par `*_CLIENT_ID` e `*_CLIENT_SECRET`. O Google precisa da Gmail API habilitada. A Microsoft precisa das permissões delegadas **User.Read** e **Mail.Send**.
@@ -45,7 +53,7 @@ Não existe biblioteca .NET confiável para o protocolo do WhatsApp Web. O proto
 | `src/AutoSendCv/Domain` | Entidades e contratos |
 | `src/AutoSendCv/Services` | Orquestrador, fila de envio e monitor de grupos |
 | `src/AutoSendCv/Handlers` | Rotas HTTP, middlewares e OAuth |
-| `src/AutoSendCv/Infra` | SQLite, Gemini, DeepSeek, Ollama, e-mail, PDF e WhatsApp |
+| `src/AutoSendCv/Infra` | SQLite, LLM, Ollama, e-mail, PDF e WhatsApp |
 | `src/AutoSendCv/Prompt` | `MatchPrompt.MD` |
 | `src/AutoSendCv/frontend` | Painel, embutido na dll |
 | `whatsapp-bridge` | Ponte do WhatsApp em Go |
@@ -56,7 +64,8 @@ Não existe biblioteca .NET confiável para o protocolo do WhatsApp Web. O proto
 | Assunto | Mudança |
 |---|---|
 | Texto do PDF | O PdfPig separa as linhas; a versão em Go colava uma na outra ("Fulano de TalDesenvolvedor"). O score de similaridade muda um pouco. |
-| PDF só com imagem, no DeepSeek | As páginas vão para o OCR em PNG, não em JPEG. |
+| LLM | Uma API compatível com a da OpenAI, com fallback opcional, no lugar dos clientes do Gemini e do DeepSeek. |
+| PDF só com imagem | As imagens das páginas vão para o OCR (JPEG ou PNG); o PDF em si nunca é enviado. |
 | E-mail pela Microsoft | O texto é escapado antes de virar HTML. |
 | Destinatário de e-mail | Endereço com quebra de linha é recusado, porque ele vem do texto da vaga e poderia injetar cabeçalhos. |
 | Primeiro envio pelo WhatsApp | Espera até 4 s pela autenticação, não só pela conexão. |

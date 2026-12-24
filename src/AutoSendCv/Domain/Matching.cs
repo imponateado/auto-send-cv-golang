@@ -55,7 +55,6 @@ public interface ILlmService
 public class LlmStatusException(string provider, int code, string body)
     : Exception($"{provider} api returned status code {code}: {body}")
 {
-    public string Provider { get; } = provider;
     public int Code { get; } = code;
 }
 
