@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- .env, db/ e MatchPrompt.MD são relativos ao diretório de trabalho: `dotnet run` usa a raiz do repositório. -->
+    <RunWorkingDirectory>$(MSBuildProjectDirectory)/../..</RunWorkingDirectory>
+    <!-- O SDK de algumas distros (Arch) vem sem estes dados e o build falharia; só afeta a poda de pacotes redundantes. -->
+    <AllowMissingPrunePackageData>true</AllowMissingPrunePackageData>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+    <PackageReference Include="QRCoder" Version="1.10.0" />
+    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.3.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AutoSendCv.Tests" />
+    <EmbeddedResource Include="frontend/*" LogicalName="frontend.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Prompt/MatchPrompt.default.md" LogicalName="MatchPrompt.default.md" />
+  </ItemGroup>
+
+  <!-- Compila a ponte do WhatsApp (Go) junto com o projeto e a deixa ao lado da dll. -->
+  <PropertyGroup>
+    <BridgeDir>$(MSBuildProjectDirectory)/../../whatsapp-bridge/</BridgeDir>
+    <BridgeExe>whatsapp-bridge</BridgeExe>
+    <BridgeExe Condition="$([MSBuild]::IsOSPlatform('Windows'))">whatsapp-bridge.exe</BridgeExe>
+    <BridgeOut>$(MSBuildProjectDirectory)/obj/bridge/$(BridgeExe)</BridgeOut>
+  </PropertyGroup>
+  <ItemGroup>
+    <BridgeSource Include="$(BridgeDir)*.go;$(BridgeDir)go.mod;$(BridgeDir)go.sum" />
+    <None Include="$(BridgeOut)" Link="$(BridgeExe)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildWhatsAppBridge" BeforeTargets="BeforeBuild;AssignTargetPaths" Inputs="@(BridgeSource)" Outputs="$(BridgeOut)">
+    <Exec Command="go build -o &quot;$(BridgeOut)&quot; ." WorkingDirectory="$(BridgeDir)" EnvironmentVariables="CGO_ENABLED=0" />
+  </Target>
+
+</Project>

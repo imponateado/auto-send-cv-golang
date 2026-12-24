@@ -1,42 +1,18 @@
-# Binaries for programs and plugins
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-# Binário compilado na raiz (go build -o main). Ancorado com "/" para não
-# ignorar um eventual diretório chamado "main" mais abaixo na árvore.
-/main
-
-# Go portátil baixado pelo iniciar.ps1
-/.tools/
-
-# Test binary, built with `go test -c`
-*.test
-
-# Output of the go coverage tool, targeted by the generic launch file
-*.out
-
-# Dependency directories
-vendor/
-
-# IDE / Editor configurations
+bin/
+obj/
+.vs/
 .idea/
 .vscode/
 
-# Environment configurations
+# SDKs portáteis baixados pelo iniciar.ps1
+.tools/
+
+# Saída do iniciar.ps1
+/publish/
+
+# Configuração e dados de cada instalação
 .env
 .env.local
-
-# Local Database
 /db/
-
-# Temporary directories
-.tmp_send/
-
-# Log files
 log_*.txt
-internal/service/log_*.txt
-
-# Prompt de matching editado pelo usuário (o padrão fica embutido no binário)
 /MatchPrompt.MD
